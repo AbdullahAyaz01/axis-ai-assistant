@@ -58,7 +58,11 @@ flowchart TD
    server resolves it to a `user_id` exactly once per session. That `user_id` is the
    only one ever used for DB queries and tool execution. No tool schema exposes a
    `user_id` parameter to the LLM, so there is nothing for the model (or a crafted
-   prompt) to override (Feature 8).
+   prompt) to override (Feature 8). The GUI's username/password login form is a
+   second front door onto this same boundary (`resolve_credentials()` maps
+   username+password to a token, then `resolve_user()` resolves that token exactly
+   as the CLI does) -- there is still only one real path from login input to a
+   trusted `user_id`.
 
 2. **Tool execution path** -- an `Orchestrator` instance (one per conversation turn,
    bundling the DB session / authenticated user / display name) runs

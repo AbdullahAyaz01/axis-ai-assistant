@@ -4,8 +4,12 @@ display and user input. If you can explain app/cli.py, you can explain this
 file too -- it builds the exact same Orchestrator and calls .handle_turn().
 
 Two things this GUI does that the CLI doesn't:
-  - A real login screen (instead of a sidebar dropdown) -- you must sign in
-    with a token before the chat appears at all.
+  - A real login screen with username/password fields (instead of the CLI's
+    `--user token_a` flag) -- you must sign in before the chat appears at
+    all. Underneath it's the same simulated token auth as the CLI (see
+    app/auth.py's DEMO_CREDENTIALS) -- the brief explicitly allows
+    "securely simulated" identities, so these are openly-documented demo
+    credentials, not a real secret.
   - A single chat box that accepts BOTH text and an attached image at once
     (like Claude/ChatGPT's "+" attach button) -- type a message and/or drop
     a business card photo in the same box, instead of a separate uploader.
@@ -27,7 +31,7 @@ import streamlit as st  # Streamlit: turns this script into a browser web app, n
 from app.agent.llm_router import LLMTimeoutError, QuotaExceededError
 from app.agent.orchestrator import Orchestrator
 from app.agent.vision import extract_business_card
-from app.auth import TOKENS, AuthError, SessionContext, resolve_user
+from app.auth import TOKENS, AuthError, SessionContext, resolve_credentials, resolve_user
 from app.db import get_session, init_db
 from app.models import ConversationMessage, PendingAction, User
 from app.tools._failure import arm_failure
@@ -203,41 +207,40 @@ if not st.session_state.auth_token:
     st.title("\U0001F5D3 Personal Assistant")
     st.subheader("Sign in")
     st.caption(
-        "Simulated authentication for this assessment (Feature 8) -- a token maps "
-        "to exactly one isolated user. Nothing here is a real account or password."
+        "Simulated authentication for this assessment (Feature 8, which explicitly "
+        "allows 'authenticated OR securely simulated' identities) -- these are "
+        "openly-documented demo accounts, not real credentials. Each one maps to "
+        "exactly one isolated user; isolation is enforced server-side, not by this form."
     )
 
     with st.form("login_form"):
-        token_input = st.text_input(
-            "Access token", type="password", placeholder="e.g. token_a"
-        )
+        username_input = st.text_input("Username", placeholder="amina or bilal")
+        password_input = st.text_input("Password", type="password", placeholder="demo1234")
         submitted = st.form_submit_button("Sign in", use_container_width=True)
     if submitted:
         try:
-            resolve_user(token_input.strip())
+            token = resolve_credentials(username_input, password_input)
         except AuthError:
-            st.error("Invalid token. Use one of the demo accounts below.")
+            st.error("Invalid username or password. See the demo accounts below.")
         else:
-            _start_session_as(token_input.strip())
+            _start_session_as(token)
             st.rerun()
 
     st.divider()
-    st.caption("Demo accounts (two independent, isolated users):")
+    st.caption(
+        "Demo accounts (two independent, isolated users -- username / password):"
+    )
     col1, col2 = st.columns(2)
     with col1:
-        if st.button(
-            f"Sign in as {_display_name_for('token_a')}",
-            help="token_a",
-            use_container_width=True,
-        ):
+        st.markdown(f"**{_display_name_for('token_a')}**")
+        st.code("amina / demo1234", language=None)
+        if st.button("Sign in as Amina Test", use_container_width=True):
             _start_session_as("token_a")
             st.rerun()
     with col2:
-        if st.button(
-            f"Sign in as {_display_name_for('token_b')}",
-            help="token_b",
-            use_container_width=True,
-        ):
+        st.markdown(f"**{_display_name_for('token_b')}**")
+        st.code("bilal / demo1234", language=None)
+        if st.button("Sign in as Bilal Test", use_container_width=True):
             _start_session_as("token_b")
             st.rerun()
 

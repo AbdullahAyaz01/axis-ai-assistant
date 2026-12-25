@@ -34,7 +34,11 @@ Read in this exact order. Don't jump around — each step builds on the last one
    PendingAction" — you need to know what those words mean before reading code that
    uses them. Every class here has a short "In plain words" comment now.
 4. **`app/auth.py`** — Very short file. This is how the app tells `user_a` and
-   `user_b` apart. Read it — it's only ~30 lines.
+   `user_b` apart. Read it — it's only ~50 lines. The GUI's login form (username
+   `amina`/`bilal`, password `demo1234`) is just a second front door onto the same
+   token system the CLI uses (`DEMO_CREDENTIALS` → `resolve_credentials()` →
+   the same `TOKENS` map) — there's still only one real path from "something typed
+   at login" to a trusted `user_id`.
 5. **`app/tools/`** folder — Open these 5 files, in this order:
    `contacts.py` → `calendar.py` → `reminders.py` → `drafts.py` → `knowledge.py`.
    Each one is short and is literally one "skill" the AI can use (e.g. "search for a

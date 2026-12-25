@@ -1,7 +1,10 @@
 # Submission checklist (tracking the brief's deliverables)
 
-- [x] Source code in a repo (local git repo initialized at project root; push to a
-      private remote and share with the hiring contact before submitting)
+- [ ] Source code in a PRIVATE repo shared with the assessment team -- local git repo
+      is ready (all work committed); **not yet pushed to GitHub**. Run:
+      `gh repo create axis-ai-assistant --private --source=. --remote=origin --push`
+      then `gh repo add-collaborator axis-ai-assistant <their-github-username>`
+      (or add them manually via github.com -> repo -> Settings -> Collaborators).
 - [x] README with setup, environment variables, run/test instructions, reset/seed
       steps (`README.md`)
 - [x] Architecture and data-flow diagram with key boundaries and tool execution path
@@ -17,7 +20,7 @@
       and recovery, and user isolation -- **not yet recorded**; suggested script
       using the `app/gui.py` browser GUI (looks nicer on camera than the CLI; same
       underlying behavior either way):
-      1. Show the login page, sign in as `token_a` (Amina Test).
+      1. Show the login page, sign in as `amina` / `demo1234` (Amina Test).
       2. The brief's multi-action example end-to-end (book + draft + remind),
          showing the approval prompt.
       3. Sidebar -> Developer tools -> arm a failure for `create_reminder`, then
@@ -26,7 +29,7 @@
          without a duplicate.
       4. Click "+ New chat", show the previous conversation still listed in the
          sidebar and resumable; Log out (bottom-left of the sidebar), sign in as
-         `token_b` (Bilal Test) -- show it cannot see `token_a`'s
+         `bilal` / `demo1234` (Bilal Test) -- show it cannot see Amina's
          contacts/meetings/preferences, and has its own separate chat list.
       5. Attach `fixtures/business_card.png` in the chat box alongside a typed
          message ("Save this contact, draft a follow-up, remind me next week") --

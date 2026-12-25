@@ -75,9 +75,13 @@ streamlit run app/gui.py
 
 Opens a chat window in your browser (`http://localhost:8501`).
 
-- **Login page** -- a real sign-in screen (token field, or one-click demo buttons for
-  either user). Nothing else renders until you sign in. Sign in as `token_a` or
-  `token_b` to demo isolation between the two users.
+- **Login page** -- a real username/password sign-in screen (plus one-click demo
+  buttons as a shortcut). Nothing else renders until you sign in. Demo accounts:
+  `amina` / `demo1234` (Amina Test, `user_a`) and `bilal` / `demo1234` (Bilal Test,
+  `user_b`) -- sign in as each to demo isolation between the two users. These are
+  openly-documented simulated credentials (see `app/auth.py`), not real security --
+  the brief explicitly allows "securely simulated" identities and doesn't require
+  real credentials.
 - **Chat history sidebar, Claude/ChatGPT-style** -- "+ New chat" starts a fresh
   conversation without discarding the old one; your past conversations for this
   user are listed below it (auto-titled from your first message), click one to
