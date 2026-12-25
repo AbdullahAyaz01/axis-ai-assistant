@@ -54,10 +54,14 @@ Read in this exact order. Don't jump around — each step builds on the last one
 11. **`app/agent/memory.py`** — The "remember your preferences" feature. Very short.
 12. **`app/cli.py`** — The chat window itself. Read this last — by now you'll
     recognize every function it calls.
-13. **`app/gui.py`** (optional, 2 minutes) — A browser version of the same chat
+13. **`app/gui.py`** (optional, 5 minutes) — A browser version of the same chat
     window, built with Streamlit. It builds the exact same `Orchestrator` class as
     `app/cli.py` and calls `.handle_turn()` — no new logic, just different display
-    code. Run it with `streamlit run app/gui.py`.
+    code. Adds three things the CLI doesn't have: a real login screen (instead of
+    `--user token_a` on the command line), one chat box that accepts text AND an
+    attached image together like Claude's does (`st.chat_input(accept_file=True)`),
+    and a "Regenerate response" button under the last reply (like ChatGPT/Claude's
+    retry button). Run it with `streamlit run app/gui.py`.
 
 Skip for now (only read if you have extra time): `app/agent/rule_router.py`,
 `app/agent/metrics.py`, `app/timeutil.py`, `eval/`, `research/`, `scripts/seed.py`.

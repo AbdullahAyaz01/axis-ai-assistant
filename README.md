@@ -60,11 +60,25 @@ Slash commands inside the CLI:
 streamlit run app/gui.py
 ```
 
-Opens a chat window in your browser (`http://localhost:8501`). The sidebar lets you
-switch between `token_a`/`token_b`, arm a simulated failure, upload a business card
-image, and reset the conversation -- the same things the CLI's slash commands do.
-It calls the exact same `handle_turn()` function as the CLI; there is no separate
-copy of the logic, just a different front door.
+Opens a chat window in your browser (`http://localhost:8501`).
+
+- **Login page** -- a real sign-in screen (token field, or one-click demo buttons for
+  either user) instead of a sidebar dropdown. Nothing else renders until you sign in;
+  "Log out" returns you to it. Sign in as `token_a` or `token_b` to demo isolation
+  between the two users.
+- **One chat box for text AND images** -- like Claude/ChatGPT, the message box
+  accepts an attached image alongside your typed text in a single message (the paperclip/attach
+  icon in the chat input). Attach `fixtures/business_card.png` and type "Save this
+  contact and draft a follow-up" in the same message, or attach it alone first to see
+  the extracted fields before deciding what to do.
+- **Regenerate response** -- a button under the last reply, the same idea as
+  ChatGPT/Claude's retry/regenerate button: re-runs your last message (useful after a
+  simulated failure, without having to type "please retry").
+- **Developer tools** (sidebar, collapsed by default) -- arm a one-shot simulated
+  failure (Feature 7) and reset the conversation.
+
+It builds the exact same `Orchestrator` class as the CLI; there is no separate copy
+of the logic, just a different front door.
 
 ## Tests, experiment, evaluation
 
