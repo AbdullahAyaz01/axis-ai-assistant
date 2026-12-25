@@ -29,7 +29,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from app.agent.llm_router import QuotaExceededError
+from app.agent.llm_router import LLMTimeoutError, QuotaExceededError
 from app.agent.orchestrator import Orchestrator
 from app.agent.vision import extract_business_card
 from app.auth import AuthError, SessionContext, resolve_user
@@ -141,10 +141,21 @@ def main() -> None:
         try:
             with get_session() as db:
                 result = Orchestrator(db, ctx, user_name).handle_turn(text)
-        except QuotaExceededError as e:
-            print(f"Gemini quota exhausted, can't respond right now: {e}")
-            print("(Your message wasn't lost from a data standpoint, but this turn did not "
-                  "get a model response. Try again later or switch GEMINI_MODEL.)")
+        except (QuotaExceededError, LLMTimeoutError) as e:
+            # get_session() rolls back its ENTIRE transaction on any
+            # exception -- including the user's own message, which
+            # Orchestrator.handle_turn saves before it ever calls the AI
+            # model. Re-save it here in a fresh transaction so it is never
+            # silently lost, the same fix applied in app/gui.py.
+            with get_session() as db:
+                db.add(
+                    ConversationMessage(
+                        user_id=user_id, session_id=session_id, role="user", content=text
+                    )
+                )
+            kind = "timed out" if isinstance(e, LLMTimeoutError) else "quota exhausted"
+            print(f"The assistant couldn't respond ({kind}): {e}")
+            print("Your message was saved. Try again in a moment.")
             continue
 
         print(result.reply)

@@ -9,6 +9,7 @@ import json
 from pathlib import Path
 
 from app import config
+from app.agent.llm_router import run_with_timeout
 
 _client = None
 
@@ -50,7 +51,11 @@ def extract_business_card(image_path: Path) -> dict:
     image_bytes = image_path.read_bytes()
     mime_type = "image/png" if image_path.suffix.lower() == ".png" else "image/jpeg"
 
-    resp = client.models.generate_content(
+    # run_with_timeout (app/agent/llm_router.py) bounds how long we'll wait
+    # for Gemini -- without it, a slow/overloaded response here would hang
+    # the business-card upload indefinitely with no feedback.
+    resp = run_with_timeout(
+        client.models.generate_content,
         model=config.GEMINI_MODEL,
         contents=[
             types.Part.from_bytes(data=image_bytes, mime_type=mime_type),

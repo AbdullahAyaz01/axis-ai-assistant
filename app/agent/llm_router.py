@@ -23,6 +23,7 @@ Message format accepted (generic, matches app.agent.orchestrator):
 """
 from __future__ import annotations
 
+import concurrent.futures  # standard library: runs the (blocking) Gemini call on a worker thread so we can enforce a hard time limit on it
 import json
 import time
 from dataclasses import dataclass
@@ -37,6 +38,48 @@ class QuotaExceededError(RuntimeError):
     within the session, and callers (eval/run_eval.py, research/experiment.py)
     should stop issuing further calls and report remaining work as not run.
     """
+
+
+class LLMTimeoutError(RuntimeError):
+    """Gemini itself didn't respond within our patience window (not a quota
+    problem, not a tool problem -- the request was simply too slow, usually
+    because Google's servers are under heavy load). Observed once in manual
+    testing: a single call took ~215 seconds.
+
+    Without this, a slow response just leaves the UI showing "Thinking..."
+    indefinitely with no feedback at all -- bad for a live demo. This
+    bounds the wait to GEMINI_CALL_TIMEOUT_SECONDS and fails fast with a
+    clear message instead, so the user always gets a timely answer one way
+    or the other.
+    """
+
+
+# A small thread pool just for running the blocking Gemini SDK call so
+# `future.result(timeout=...)` can time it out. Python can't forcibly kill a
+# thread, so a timed-out call may keep running in the background even after
+# we've given up on it and reported the timeout -- but it never affects
+# correctness (its result, if it ever arrives, is simply discarded), only
+# wastes a bit of quota on an abandoned attempt.
+_executor = concurrent.futures.ThreadPoolExecutor(max_workers=4, thread_name_prefix="gemini-call")
+
+
+def run_with_timeout(func, *args, timeout: float | None = None, **kwargs):
+    """Runs any blocking call (typically a Gemini SDK call) on a worker
+    thread and raises LLMTimeoutError if it doesn't finish within `timeout`
+    seconds (defaults to GEMINI_CALL_TIMEOUT_SECONDS). Shared by call_llm
+    (chat/tool-calling, via _generate_with_retry below) and
+    app/agent/vision.py's business-card extraction, so neither call path
+    can hang indefinitely if Gemini's servers are slow.
+    """
+    limit = timeout or config.GEMINI_CALL_TIMEOUT_SECONDS
+    future = _executor.submit(func, *args, **kwargs)
+    try:
+        return future.result(timeout=limit)
+    except concurrent.futures.TimeoutError:
+        raise LLMTimeoutError(
+            f"Gemini did not respond within {limit:.0f} seconds -- its servers may "
+            "be under heavy load right now. Please try again."
+        ) from None
 
 
 _client = None
@@ -182,7 +225,10 @@ def _generate_with_retry(client, contents, gen_config_kwargs, max_attempts: int 
     surfaced to the user as a Feature 7 failure. A 429 is split into a
     per-minute rate limit (wait out the short retryDelay and retry) vs a
     per-day quota exhaustion (raise QuotaExceededError immediately -- no
-    amount of waiting within this process will help).
+    amount of waiting within this process will help). A single attempt that
+    exceeds GEMINI_CALL_TIMEOUT_SECONDS raises LLMTimeoutError immediately
+    (no retry -- if it's this slow, retrying just means waiting twice as
+    long for the same uncertain outcome; better to let the caller decide).
     """
     from google.genai import errors, types
 
@@ -190,7 +236,8 @@ def _generate_with_retry(client, contents, gen_config_kwargs, max_attempts: int 
     last_error = None
     for attempt in range(max_attempts):
         try:
-            return client.models.generate_content(
+            return run_with_timeout(
+                client.models.generate_content,
                 model=config.GEMINI_MODEL,
                 contents=contents,
                 config=types.GenerateContentConfig(**gen_config_kwargs),

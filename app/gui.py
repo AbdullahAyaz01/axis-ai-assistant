@@ -24,7 +24,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 import streamlit as st  # Streamlit: turns this script into a browser web app, no HTML/JS needed
 
-from app.agent.llm_router import QuotaExceededError
+from app.agent.llm_router import LLMTimeoutError, QuotaExceededError
 from app.agent.orchestrator import Orchestrator
 from app.agent.vision import extract_business_card
 from app.auth import TOKENS, AuthError, SessionContext, resolve_user
@@ -378,27 +378,30 @@ def _run_turn(user_text: str) -> None:
     transaction if anything inside it raises -- including the user's own
     message, which Orchestrator.handle_turn saves to the database before it
     ever calls the AI model. So if the Gemini call fails partway through
-    (e.g. QuotaExceededError), the user's message would silently vanish
-    along with it, and the on-screen error would flash for one frame before
-    the next st.rerun() wiped it -- which looked exactly like "nothing
-    happened at all" when it was typed. Re-saving the user's text here in
-    its own fresh (successful) transaction, and storing the error in
-    st.session_state instead of a one-frame st.error(), fixes both.
+    (e.g. QuotaExceededError or LLMTimeoutError), the user's message would
+    silently vanish along with it, and the on-screen error would flash for
+    one frame before the next st.rerun() wiped it -- which looked exactly
+    like "nothing happened at all" when it was typed. Re-saving the user's
+    text here in its own fresh (successful) transaction, and storing the
+    error in st.session_state instead of a one-frame st.error(), fixes both.
     """
     try:
         with get_session() as db:
             result = Orchestrator(db, ctx, user_name).handle_turn(user_text)
-    except QuotaExceededError as e:
+    except (QuotaExceededError, LLMTimeoutError) as e:
         with get_session() as db:
             db.add(
                 ConversationMessage(
                     user_id=user_id, session_id=ctx.session_id, role="user", content=user_text
                 )
             )
+        if isinstance(e, LLMTimeoutError):
+            reason = f"the assistant took too long to respond ({e})"
+        else:
+            reason = f"Gemini quota exhausted: {e}"
         st.session_state.pending_error = (
-            f"The assistant couldn't respond (Gemini quota exhausted): {e}\n\n"
-            "Your message was saved. Try again in a moment, or use Regenerate below "
-            "once quota is available."
+            f"The assistant couldn't respond -- {reason}\n\n"
+            "Your message was saved. Try again in a moment, or use Regenerate below."
         )
     else:
         m = result.metrics
@@ -475,7 +478,10 @@ if prompt:
         try:
             extracted = extract_business_card(tmp_path)
         except Exception as e:  # noqa: BLE001 -- show any Gemini error, don't crash the page
-            st.error(f"Business card extraction failed: {e}")
+            # Same persistence trick as _run_turn: stored in session_state so
+            # the message survives the st.rerun() below instead of flashing
+            # for one frame and disappearing.
+            st.session_state.pending_error = f"Business card extraction failed: {e}"
         else:
             with st.chat_message("assistant"):
                 st.write("I've extracted the following details from the image:")

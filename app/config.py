@@ -36,6 +36,14 @@ elif "lite" in GEMINI_MODEL:
 else:
     GEMINI_THINKING_BUDGET = 0
 
+# Hard cap on how long we'll wait for a single Gemini call before giving up
+# and reporting a timeout (see LLMTimeoutError in llm_router.py). 100s
+# tolerates the normal slow range observed in testing (most calls: a few
+# seconds to ~90s) while still bounding the worst case to roughly this many
+# seconds instead of the ~215s-and-climbing hang observed once when Gemini's
+# servers were under heavy load.
+GEMINI_CALL_TIMEOUT_SECONDS = float(os.getenv("GEMINI_CALL_TIMEOUT_SECONDS", "100"))
+
 DATA_DIR = BASE_DIR / "data"
 DATA_DIR.mkdir(exist_ok=True)
 # APP_DB_PATH override lets tests point at an isolated throwaway SQLite file

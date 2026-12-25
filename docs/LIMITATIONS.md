@@ -17,6 +17,20 @@
   same underlying project, which is what the quota is actually tracked against --
   issuing a new key alone does not reset it. A genuinely separate quota pool would
   need a different Google account/project.
+- **Gemini server-side slowness, observed and now bounded.** One manual call took
+  ~215 seconds to return (not a quota error -- it eventually succeeded), which
+  previously left the GUI showing "Thinking..." with no feedback and no way to
+  know if it was stuck or just slow. `app/agent/llm_router.py` now runs every
+  Gemini call (chat/tool-calling and vision/business-card) on a worker thread with
+  a hard `GEMINI_CALL_TIMEOUT_SECONDS` (default 100s) via `run_with_timeout()`,
+  raising a dedicated `LLMTimeoutError` if exceeded instead of hanging
+  indefinitely. Trade-off: a legitimately slow-but-would-have-succeeded call
+  (like the 215s one) is now cut off and reported as a timeout rather than
+  waited out -- deliberately chosen so a live demo never sits frozen for
+  minutes with zero feedback. Python cannot forcibly kill the worker thread, so
+  an abandoned call may keep running in the background after we give up on it;
+  this never affects correctness, it just wastes a bit of quota on a result
+  nobody uses.
 - **`flash` vs `flash-lite` reliability trade-off.** In manual testing, `flash-lite`
   was 5-10x faster per call but was observed, on one run, to skip the meeting
   approval-gate question and then exhaust the tool-loop iteration budget on a
