@@ -20,6 +20,16 @@ from dataclasses import dataclass
 
 from app import config
 
+
+class QuotaExceededError(RuntimeError):
+    """Free-tier daily request quota exhausted for the configured model.
+    Distinct from app.tools._failure.ToolFailure (a simulated application
+    failure) -- this is real infrastructure/account state, not retryable
+    within the session, and callers (eval/run_eval.py, research/experiment.py)
+    should stop issuing further calls and report remaining work as not run.
+    """
+
+
 _client = None
 
 
@@ -119,12 +129,40 @@ def _messages_to_gemini(messages: list[dict]):
     return system_instruction, contents
 
 
+def _quota_error_info(e) -> tuple[bool, float]:
+    """Returns (is_per_minute_rate_limit, retry_delay_seconds). Gemini's 429
+    covers two very different situations that must NOT be handled the same
+    way: a per-minute rate limit (retryDelay ~seconds -- wait and retry) vs a
+    per-day quota exhaustion (retryDelay ~hours -- stop, it won't recover
+    within this run). Both surface as the same exception class/code, so the
+    distinction has to come from the error body.
+    """
+    try:
+        details = (e.details or {}).get("error", {}).get("details", [])
+    except AttributeError:
+        details = []
+    retry_delay_s = 0.0
+    is_per_minute = False
+    for d in details:
+        if d.get("@type", "").endswith("RetryInfo"):
+            raw = d.get("retryDelay", "0s")
+            retry_delay_s = float(str(raw).rstrip("s") or 0)
+        if d.get("@type", "").endswith("QuotaFailure"):
+            for v in d.get("violations", []):
+                if "PerMinute" in v.get("quotaId", ""):
+                    is_per_minute = True
+    return is_per_minute, retry_delay_s
+
+
 def _generate_with_retry(client, contents, gen_config_kwargs, max_attempts: int = 4):
     """Gemini's free tier occasionally returns a transient 503 'model is
     experiencing high demand' -- this is infrastructure flakiness, not a
     tool/application failure (that's what app.tools._failure simulates
     separately), so it's retried transparently with backoff rather than
-    surfaced to the user as a Feature 7 failure.
+    surfaced to the user as a Feature 7 failure. A 429 is split into a
+    per-minute rate limit (wait out the short retryDelay and retry) vs a
+    per-day quota exhaustion (raise QuotaExceededError immediately -- no
+    amount of waiting within this process will help).
     """
     from google.genai import errors, types
 
@@ -137,6 +175,17 @@ def _generate_with_retry(client, contents, gen_config_kwargs, max_attempts: int 
                 contents=contents,
                 config=types.GenerateContentConfig(**gen_config_kwargs),
             )
+        except errors.ClientError as e:
+            if getattr(e, "code", None) == 429:
+                is_per_minute, retry_delay_s = _quota_error_info(e)
+                if is_per_minute and attempt < max_attempts - 1:
+                    time.sleep(max(retry_delay_s, 1.0) + 1.0)
+                    continue
+                raise QuotaExceededError(
+                    f"Gemini quota exhausted for model={config.GEMINI_MODEL} "
+                    f"(per_minute_rate_limit={is_per_minute}): {e}"
+                ) from e
+            raise
         except errors.ServerError as e:
             last_error = e
             if attempt == max_attempts - 1:

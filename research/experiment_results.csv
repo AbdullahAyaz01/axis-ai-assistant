@@ -1,0 +1,41 @@
+approach,utterance,expected_intent,predicted_intent,correct,latency_ms,llm_calls,prompt_tokens,completion_tokens,estimated_cost_usd
+rule_based,Schedule a meeting with Ahmed Raza tomorrow at 2pm.,create_meeting,create_meeting,True,0.017,0,0,0,0.0
+llm_function_calling,Schedule a meeting with Ahmed Raza tomorrow at 2pm.,create_meeting,search_contact,False,1053.0,1,907,21,9.9e-05
+rule_based,Check if I'm free tomorrow afternoon.,check_availability,unknown,False,0.027,0,0,0,0.0
+llm_function_calling,Check if I'm free tomorrow afternoon.,check_availability,check_availability,True,960.6,1,904,70,0.000118
+rule_based,Remind me to call the client in an hour.,create_reminder,create_reminder,True,0.015,0,0,0,0.0
+llm_function_calling,Remind me to call the client in an hour.,create_reminder,create_reminder,True,890.1,1,906,46,0.000109
+rule_based,Draft a follow-up email to Sana about the proposal.,draft_email,draft_email,True,0.015,0,0,0,0.0
+llm_function_calling,Draft a follow-up email to Sana about the proposal.,draft_email,search_contact,False,570.2,1,907,21,9.9e-05
+rule_based,What is our policy for scheduling external client meetings?,search_knowledge,search_knowledge,True,0.012,0,0,0,0.0
+llm_function_calling,What is our policy for scheduling external client meetings?,search_knowledge,search_knowledge,True,863.9,1,905,22,9.9e-05
+rule_based,Find the contact details for Usman Tariq.,search_contact,search_contact,True,0.018,0,0,0,0.0
+llm_function_calling,Find the contact details for Usman Tariq.,search_contact,search_contact,True,714.4,1,904,23,0.0001
+rule_based,Never schedule my internal meetings before 11 AM.,set_preference,set_preference,True,0.009,0,0,0,0.0
+llm_function_calling,Never schedule my internal meetings before 11 AM.,set_preference,set_preference,True,886.6,1,906,32,0.000103
+rule_based,Book a meeting with the development team next week.,create_meeting,create_meeting,True,0.02,0,0,0,0.0
+llm_function_calling,Book a meeting with the development team next week.,create_meeting,search_contact,False,601.1,1,905,21,9.9e-05
+rule_based,Am I available on Thursday morning?,check_availability,check_availability,True,0.018,0,0,0,0.0
+llm_function_calling,Am I available on Thursday morning?,check_availability,check_availability,True,1041.9,1,902,70,0.000118
+rule_based,Set a reminder for the quarterly review next Friday.,create_reminder,create_reminder,True,0.013,0,0,0,0.0
+llm_function_calling,Set a reminder for the quarterly review next Friday.,create_reminder,create_reminder,True,1169.1,1,905,51,0.000111
+rule_based,Write a follow-up message to Ahmed Khan.,draft_email,draft_email,True,0.017,0,0,0,0.0
+llm_function_calling,Write a follow-up message to Ahmed Khan.,draft_email,search_contact,False,720.7,1,905,21,9.9e-05
+rule_based,What's our guideline on external meeting durations?,search_knowledge,search_knowledge,True,0.013,0,0,0,0.0
+llm_function_calling,What's our guideline on external meeting durations?,search_knowledge,search_knowledge,True,652.7,1,905,22,9.9e-05
+rule_based,Who is Ahmed in my contacts?,search_contact,search_contact,True,0.027,0,0,0,0.0
+llm_function_calling,Who is Ahmed in my contacts?,search_contact,search_contact,True,686.1,1,902,20,9.8e-05
+rule_based,"By default, keep my meetings to 30 minutes.",set_preference,set_preference,True,0.009,0,0,0,0.0
+llm_function_calling,"By default, keep my meetings to 30 minutes.",set_preference,set_preference,True,798.6,1,907,28,0.000102
+rule_based,Arrange a meeting with this client according to our policy.,create_meeting,search_knowledge,False,0.015,0,0,0,0.0
+llm_function_calling,Arrange a meeting with this client according to our policy.,create_meeting,search_knowledge,False,1561.7,1,906,20,9.9e-05
+rule_based,Can you look up Sana Malik's email?,search_contact,search_contact,True,0.039,0,0,0,0.0
+llm_function_calling,Can you look up Sana Malik's email?,search_contact,search_contact,True,3605.5,1,905,22,9.9e-05
+rule_based,Set up a sync with Ahmed Raza and Usman Tariq tomorrow.,create_meeting,create_meeting,True,0.026,0,0,0,0.0
+llm_function_calling,Set up a sync with Ahmed Raza and Usman Tariq tomorrow.,create_meeting,search_contact,False,829.0,1,908,21,9.9e-05
+rule_based,I'd like a reminder one hour before my next meeting.,create_reminder,create_reminder,True,0.014,0,0,0,0.0
+llm_function_calling,I'd like a reminder one hour before my next meeting.,create_reminder,create_reminder,True,774.2,1,908,52,0.000112
+rule_based,Please check for conflicts before booking anything.,check_availability,unknown,False,0.025,0,0,0,0.0
+llm_function_calling,Please check for conflicts before booking anything.,check_availability,check_availability,True,908.5,1,903,60,0.000114
+rule_based,"From now on, always draft emails in a formal tone.",set_preference,set_preference,True,0.008,0,0,0,0.0
+llm_function_calling,"From now on, always draft emails in a formal tone.",set_preference,set_preference,True,4206.7,1,907,24,0.0001

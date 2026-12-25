@@ -1,0 +1,78 @@
+# Known limitations and unresolved issues
+
+## Model / infrastructure
+
+- **Free-tier daily quota.** Google AI Studio's free tier caps `gemini-3.5-flash` at
+  20 requests/day; this was hit mid-session during manual testing. `gemini-3.5-flash-lite`
+  has a separate, larger quota pool and was used to run the bulk research experiment
+  and evaluation suite. `app/agent/llm_router.py` raises a dedicated
+  `QuotaExceededError` (distinct from a simulated `ToolFailure`) when this happens,
+  and both `research/experiment.py` and `eval/run_eval.py` stop cleanly and record
+  remaining cases as `not_run` rather than crashing or fabricating results. A
+  production deployment would need a paid-tier key or a provider with a non-trivial
+  rate limit.
+- **`flash` vs `flash-lite` reliability trade-off.** In manual testing, `flash-lite`
+  was 5-10x faster per call but was observed, on one run, to skip the meeting
+  approval-gate question and then exhaust the tool-loop iteration budget on a
+  follow-up "yes" with no concrete pending proposal to confirm. `flash` (with
+  `thinking_budget=0`) was reliable across the same scenarios at much higher latency.
+  `flash` is the shipped default; `flash-lite` is documented as a measured,
+  faster-but-less-reliable alternative (see `docs/research_report.md`).
+- **Model/embedding names drift quickly.** `gemini-2.5-flash` and
+  `text-embedding-004` -- both reasonable choices going in -- were already
+  deprecated/unavailable for this key at implementation time. The actual available
+  models were discovered live via `client.models.list()`. Re-verify current model
+  names before reusing this code later.
+
+## Confirmed, not-yet-re-verified fix
+
+- **Duplicate meeting on re-approval (found in eval case T08).** When asked to
+  change an already-booked meeting's time, `gemini-3.5-flash-lite` omitted the
+  existing `meeting_id` on its second `propose_meeting` call, creating a second,
+  duplicate `Meeting` row instead of updating the first (confirmed by querying the
+  DB directly after the run). The tool description and system prompt in
+  `app/agent/orchestrator.py` were strengthened immediately after to explicitly
+  require carrying `meeting_id` forward when modifying a previously booked meeting.
+  This fix has **not yet been re-verified with a live call** -- the free-tier quota
+  was conserved for the rest of the eval suite instead. Re-run eval case T08 first
+  when quota is next available.
+
+## Feature-level
+
+- **Business-card extraction (Feature 4)** is CLI-driven (`/upload-card <path>`),
+  not a drag-and-drop/HTTP upload -- there is no web UI in this deliverable. The
+  extracted JSON is injected into conversation history as a system-authored note so
+  the next natural-language turn can act on it; this is a reasonable but
+  CLI-specific integration point.
+- **Duplicate-request prevention beyond the failure/retry path (Feature 7)** is
+  best-effort, not structurally guaranteed. The approval+idempotency-ledger
+  mechanism *guarantees* no duplicate from a retried confirmation after a failure.
+  But if a user asks for the *same new meeting* twice in unrelated turns, the
+  assistant is only prompted (via `check_availability`'s conflict list) to notice
+  the existing meeting and ask instead of silently rebooking -- it is not blocked at
+  the data layer. See eval case T19 for the measured, honest outcome.
+- **Rule-based router (`app/agent/rule_router.py`)** is a comparison baseline only,
+  not wired into the live orchestrator. It is brittle to phrasing variation (e.g.
+  "check if I'm free" vs "am I free") and has no planning/disambiguation ability --
+  this is intentional, to produce a real measured contrast with the LLM router
+  rather than a second production path.
+- **RAG retrieval quality depends on the embedding provider.** The offline hashing-
+  trick fallback embedding (used only when no `GEMINI_API_KEY` is set) is
+  low-quality and exists purely so ingestion/retrieval code paths remain exercisable
+  without a key; it is not the evaluated retrieval approach.
+- **No conversation summarization.** Conversation history sent to the model is a
+  bounded recent window (last `HISTORY_WINDOW` messages), not an unbounded replay,
+  per the brief's requirement -- but there's no long-term summarization of anything
+  older than that window. For a long-running single session this means detail from
+  far earlier in the conversation (outside structured state like Preferences/
+  PendingAction) can fall out of context. Acceptable for this assessment's scope;
+  flagged as a next step.
+- **Single process, single SQLite file.** No concurrent-write handling beyond
+  SQLAlchemy's defaults -- fine for a CLI demo, not a concurrency-tested production
+  design.
+
+## Explicitly out of scope (per the brief)
+
+- No real email/calendar integration -- `draft_email` only persists a `Draft` row,
+  and there is no "send" tool anywhere in the system.
+- No production deployment, paid hosting, or real credentials.

@@ -20,7 +20,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from app.agent.llm_router import call_llm
+from app.agent.llm_router import QuotaExceededError, call_llm
 from app.agent.metrics import estimate_cost_usd
 from app.agent.orchestrator import TOOLS
 from app.agent.rule_router import classify as rule_classify
@@ -120,9 +120,19 @@ def run_rule_case(case: Case) -> dict:
 
 def main() -> None:
     rows: list[dict] = []
+    quota_hit = False
     for case in TEST_CASES:
         rows.append(run_rule_case(case))
-        rows.append(run_llm_case(case))
+        try:
+            rows.append(run_llm_case(case))
+        except QuotaExceededError as e:
+            print(f"QUOTA EXCEEDED on '{case.utterance}', stopping LLM-side runs: {e}")
+            quota_hit = True
+            break
+
+    if quota_hit:
+        print(f"Completed {sum(1 for r in rows if r['approach']=='llm_function_calling')} of "
+              f"{len(TEST_CASES)} llm_function_calling cases before quota exhaustion.")
 
     out_path = Path(__file__).resolve().parent / "experiment_results.csv"
     with out_path.open("w", newline="", encoding="utf-8") as f:

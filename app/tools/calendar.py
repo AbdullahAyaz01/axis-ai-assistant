@@ -15,6 +15,7 @@ from app.timeutil import to_app_tz_isoformat, to_utc_naive
 from app.tools._failure import ToolFailure, should_fail
 
 TOOL_NAME = "create_or_update_meeting"
+CHECK_AVAILABILITY_TOOL_NAME = "check_availability"
 
 
 def _serialize(m: Meeting) -> dict:
@@ -29,6 +30,8 @@ def _serialize(m: Meeting) -> dict:
 
 
 def check_availability(session: Session, user_id: str, start: datetime, end: datetime) -> dict:
+    if should_fail(session, CHECK_AVAILABILITY_TOOL_NAME):
+        raise ToolFailure(CHECK_AVAILABILITY_TOOL_NAME, "Simulated failure: calendar service unavailable.")
     start, end = to_utc_naive(start), to_utc_naive(end)
     rows = session.scalars(
         select(Meeting).where(Meeting.user_id == user_id, Meeting.status == "confirmed")

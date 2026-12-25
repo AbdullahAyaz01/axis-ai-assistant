@@ -82,3 +82,6 @@ python -m scripts.seed --reset
 | 8 | Security and user isolation | Implemented |
 
 See `docs/LIMITATIONS.md` for the caveats and partial-coverage notes on each.
+`eval/evaluation_results.csv` has the full 20-case run (18/20 pass; see
+`docs/research_report.md`'s "Evaluation suite outcome" for what the 2 real failures
+were and why).
