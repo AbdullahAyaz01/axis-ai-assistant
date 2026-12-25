@@ -80,11 +80,10 @@ Opens a chat window in your browser (`http://localhost:8501`).
   the extracted fields before deciding what to do.
 - **Send button becomes a stop button while responding** -- same pattern as
   Claude/ChatGPT; click it to cancel, then send your next message normally.
-- **Regenerate response** -- a button under the last reply, the same idea as
-  ChatGPT/Claude's retry/regenerate button: re-runs your last message (useful after a
-  simulated failure, without having to type "please retry").
 - **Developer tools** (sidebar, collapsed by default) -- arm a one-shot simulated
-  failure (Feature 7).
+  failure (Feature 7). This is the actual required mechanism for demoing Feature 7
+  (not the stop button above, which just cancels a response and doesn't exercise
+  any failure/retry/duplicate-prevention logic).
 
 It builds the exact same `Orchestrator` class as the CLI; there is no separate copy
 of the logic, just a different front door.

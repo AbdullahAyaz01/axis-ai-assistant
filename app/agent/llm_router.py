@@ -248,10 +248,25 @@ def _generate_with_retry(client, contents, gen_config_kwargs, max_attempts: int 
                 if is_per_minute and attempt < max_attempts - 1:
                     time.sleep(max(retry_delay_s, 1.0) + 1.0)
                     continue
-                raise QuotaExceededError(
-                    f"Gemini quota exhausted for model={config.GEMINI_MODEL} "
-                    f"(per_minute_rate_limit={is_per_minute}): {e}"
-                ) from e
+                # Deliberately a short, human-readable sentence here, NOT
+                # f"...: {e}" -- the raw ClientError string is the entire
+                # Gemini API error body (urls, quota metric names, retry
+                # tokens, ...), which is unreadable dumped straight into a
+                # chat bubble. We already parsed the one useful fact
+                # (when it resets) above; that's all the user needs.
+                if is_per_minute:
+                    message = (
+                        f"Gemini's per-minute rate limit was hit for {config.GEMINI_MODEL}. "
+                        "This resets within a minute -- please try again shortly."
+                    )
+                else:
+                    hours = retry_delay_s / 3600 if retry_delay_s else None
+                    when = f"in about {hours:.1f} hours" if hours else "later today"
+                    message = (
+                        f"Daily usage limit reached for {config.GEMINI_MODEL}. "
+                        f"This resets automatically ({when}) -- it is not a bug in the app."
+                    )
+                raise QuotaExceededError(message) from e
             raise
         except errors.ServerError as e:
             last_error = e

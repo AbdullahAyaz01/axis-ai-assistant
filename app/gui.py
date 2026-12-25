@@ -395,14 +395,9 @@ def _run_turn(user_text: str) -> None:
                     user_id=user_id, session_id=ctx.session_id, role="user", content=user_text
                 )
             )
-        if isinstance(e, LLMTimeoutError):
-            reason = f"the assistant took too long to respond ({e})"
-        else:
-            reason = f"Gemini quota exhausted: {e}"
-        st.session_state.pending_error = (
-            f"The assistant couldn't respond -- {reason}\n\n"
-            "Your message was saved. Try again in a moment, or use Regenerate below."
-        )
+        # str(e) is already a short, human-readable sentence for both
+        # exception types (see llm_router.py) -- no raw API error dump here.
+        st.session_state.pending_error = f"{e}\n\nYour message was saved. Try again in a moment."
     else:
         m = result.metrics
         st.session_state.last_metrics = {
@@ -415,29 +410,6 @@ def _run_turn(user_text: str) -> None:
         }
         st.session_state.pending_error = None
 
-
-# "Regenerate" button -- the same idea as the regenerate/retry button under
-# the last reply in ChatGPT/Claude. Deletes the last user+assistant exchange
-# and re-runs it, which is also a natural way to retry after a failure
-# without having to type "please retry" yourself.
-if history and history[-1]["role"] == "assistant":
-    if st.button("\U0001F504 Regenerate response"):
-        with get_session() as db:
-            last_two = (
-                db.query(ConversationMessage)
-                .filter_by(session_id=ctx.session_id, user_id=user_id)
-                .order_by(ConversationMessage.id.desc())
-                .limit(2)
-                .all()
-            )
-            last_user_msg = next((m for m in last_two if m.role == "user"), None)
-            last_user_text = last_user_msg.content if last_user_msg else None
-            for m in last_two:
-                db.delete(m)
-        if last_user_text and not last_user_text.startswith("[System note:"):
-            with st.spinner("Regenerating..."):
-                _run_turn(last_user_text)
-        st.rerun()
 
 # ---------------------------------------------------------------------------
 # Chat input -- ONE box for text and/or an attached image, like Claude's

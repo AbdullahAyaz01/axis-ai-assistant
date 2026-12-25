@@ -22,8 +22,8 @@
          showing the approval prompt.
       3. Sidebar -> Developer tools -> arm a failure for `create_reminder`, then
          repeat a multi-action request -- show the failure reported truthfully in
-         the chat, then click "Regenerate response" (or ask again) to show the
-         retry succeeding without a duplicate.
+         the chat, then ask again ("please retry") to show the retry succeeding
+         without a duplicate.
       4. Click "+ New chat", show the previous conversation still listed in the
          sidebar and resumable; Log out (bottom-left of the sidebar), sign in as
          `token_b` (Bilal Test) -- show it cannot see `token_a`'s

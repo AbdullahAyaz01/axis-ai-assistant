@@ -153,8 +153,9 @@ def main() -> None:
                         user_id=user_id, session_id=session_id, role="user", content=text
                     )
                 )
-            kind = "timed out" if isinstance(e, LLMTimeoutError) else "quota exhausted"
-            print(f"The assistant couldn't respond ({kind}): {e}")
+            # str(e) is already a short, human-readable sentence for both
+            # exception types (see llm_router.py) -- no raw API error dump.
+            print(str(e))
             print("Your message was saved. Try again in a moment.")
             continue
 

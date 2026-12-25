@@ -61,10 +61,9 @@ Read in this exact order. Don't jump around — each step builds on the last one
     Claude/ChatGPT-style sidebar ("+ New chat" plus a list of your past
     conversations, auto-titled from your first message, click one to resume it),
     an account menu pinned to the sidebar's bottom-left, one chat box that accepts
-    text AND an attached image together (`st.chat_input(accept_file=True)`), a
+    text AND an attached image together (`st.chat_input(accept_file=True)`), and a
     send button that turns into a stop button while responding
-    (`submit_mode="stop"`), and a "Regenerate response" button under the last
-    reply. Run it with `streamlit run app/gui.py`.
+    (`submit_mode="stop"`). Run it with `streamlit run app/gui.py`.
 
 Skip for now (only read if you have extra time): `app/agent/rule_router.py`,
 `app/agent/metrics.py`, `app/timeutil.py`, `eval/`, `research/`, `scripts/seed.py`.
