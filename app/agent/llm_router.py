@@ -119,6 +119,33 @@ def _messages_to_gemini(messages: list[dict]):
     return system_instruction, contents
 
 
+def _generate_with_retry(client, contents, gen_config_kwargs, max_attempts: int = 4):
+    """Gemini's free tier occasionally returns a transient 503 'model is
+    experiencing high demand' -- this is infrastructure flakiness, not a
+    tool/application failure (that's what app.tools._failure simulates
+    separately), so it's retried transparently with backoff rather than
+    surfaced to the user as a Feature 7 failure.
+    """
+    from google.genai import errors, types
+
+    delay = 2.0
+    last_error = None
+    for attempt in range(max_attempts):
+        try:
+            return client.models.generate_content(
+                model=config.GEMINI_MODEL,
+                contents=contents,
+                config=types.GenerateContentConfig(**gen_config_kwargs),
+            )
+        except errors.ServerError as e:
+            last_error = e
+            if attempt == max_attempts - 1:
+                raise
+            time.sleep(delay)
+            delay *= 2
+    raise last_error  # pragma: no cover -- unreachable, loop always returns or raises
+
+
 def call_llm(messages: list[dict], tools: list[dict]) -> LLMResult:
     from google.genai import types
 
@@ -136,11 +163,7 @@ def call_llm(messages: list[dict], tools: list[dict]) -> LLMResult:
         )
 
     start = time.perf_counter()
-    resp = client.models.generate_content(
-        model=config.GEMINI_MODEL,
-        contents=contents,
-        config=types.GenerateContentConfig(**gen_config_kwargs),
-    )
+    resp = _generate_with_retry(client, contents, gen_config_kwargs)
     latency_ms = (time.perf_counter() - start) * 1000
 
     content_text = None
