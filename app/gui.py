@@ -125,15 +125,26 @@ with get_session() as db:
 
 ctx = SessionContext(user_id=user_id, session_id=st.session_state.session_id)
 
-header_col, logout_col = st.columns([5, 1])
+header_col, avatar_col = st.columns([6, 1])
 with header_col:
     st.title("Personal Assistant")
-    st.caption(f"Logged in as **{user_name}** ({user_id}) -- session `{ctx.session_id}`")
-with logout_col:
-    st.write("")  # small vertical spacer so the button lines up with the title
-    if st.button("Log out", use_container_width=True):
-        st.session_state.auth_token = None
-        st.rerun()
+    # Kept visible (not just inside the avatar menu) so isolation between
+    # token_a/token_b is obvious at a glance during a demo, without a click.
+    st.caption(f"Signed in as **{user_name}**")
+with avatar_col:
+    # A small circular "avatar" button with the user's initials that opens a
+    # dropdown (st.popover) with account info + Log out -- the same pattern
+    # Claude/ChatGPT use for their top-right account menu, instead of a bare
+    # "Log out" button sitting in the page.
+    initials = "".join(part[0] for part in user_name.split()[:2]).upper() or "?"
+    st.write("")  # small vertical spacer so the avatar lines up with the title
+    with st.popover(initials, use_container_width=True):
+        st.markdown(f"**{user_name}**")
+        st.caption(f"{user_id} -- session `{ctx.session_id}`")
+        st.divider()
+        if st.button("Log out", use_container_width=True, key="logout_btn"):
+            st.session_state.auth_token = None
+            st.rerun()
 
 # ---------------------------------------------------------------------------
 # Sidebar: conversation controls + a collapsed "developer tools" section for

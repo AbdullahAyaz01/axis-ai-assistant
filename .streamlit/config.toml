@@ -1,0 +1,15 @@
+# Streamlit app settings for app/gui.py.
+# toolbarMode = "minimal" hides Streamlit's own "Deploy" button and the
+# hamburger/triple-dot menu in the top-right corner, so the page reads like a
+# real app instead of a Streamlit dev environment.
+[client]
+toolbarMode = "minimal"
+
+# A warm dark theme (instead of Streamlit's default cool navy dark theme) to
+# feel closer to a modern AI chat app.
+[theme]
+base = "dark"
+primaryColor = "#C96442"
+backgroundColor = "#262624"
+secondaryBackgroundColor = "#30302E"
+textColor = "#F5F4EE"
