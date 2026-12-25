@@ -44,6 +44,12 @@ if "session_id" not in st.session_state:
     st.session_state.session_id = str(uuid.uuid4())[:8]
 if "last_metrics" not in st.session_state:
     st.session_state.last_metrics = None
+if "pending_error" not in st.session_state:
+    # Shown as a persistent banner (not a one-frame st.error that a
+    # following st.rerun() would instantly wipe before anyone could read
+    # it) whenever a turn fails to produce a reply at all -- e.g. the
+    # Gemini API quota ran out mid-request.
+    st.session_state.pending_error = None
 
 
 def _display_name_for(token: str) -> str:
@@ -146,6 +152,13 @@ with avatar_col:
             st.session_state.auth_token = None
             st.rerun()
 
+# A real, infrastructure-level failure (not a Feature-7 simulated one) --
+# e.g. the free Gemini API quota ran out mid-request. Read from
+# session_state so it survives the st.rerun() below instead of flashing for
+# one frame and disappearing before anyone can read it.
+if st.session_state.pending_error:
+    st.error(st.session_state.pending_error)
+
 # ---------------------------------------------------------------------------
 # Sidebar: conversation controls + a collapsed "developer tools" section for
 # Feature 7's reproducible failure simulation. Tucked into an expander
@@ -211,6 +224,50 @@ if st.session_state.last_metrics:
         f"latency={m['latency_ms']:.0f}ms est_cost=${m['estimated_cost_usd']:.6f}"
     )
 
+
+def _run_turn(user_text: str) -> None:
+    """Runs one message through the SAME Orchestrator class the CLI uses,
+    and records the outcome in session_state for the next render.
+
+    IMPORTANT BUG THIS FIXES: app.db.get_session() rolls back its ENTIRE
+    transaction if anything inside it raises -- including the user's own
+    message, which Orchestrator.handle_turn saves to the database before it
+    ever calls the AI model. So if the Gemini call fails partway through
+    (e.g. QuotaExceededError), the user's message would silently vanish
+    along with it, and the on-screen error would flash for one frame before
+    the next st.rerun() wiped it -- which looked exactly like "nothing
+    happened at all" when it was typed. Re-saving the user's text here in
+    its own fresh (successful) transaction, and storing the error in
+    st.session_state instead of a one-frame st.error(), fixes both.
+    """
+    try:
+        with get_session() as db:
+            result = Orchestrator(db, ctx, user_name).handle_turn(user_text)
+    except QuotaExceededError as e:
+        with get_session() as db:
+            db.add(
+                ConversationMessage(
+                    user_id=user_id, session_id=ctx.session_id, role="user", content=user_text
+                )
+            )
+        st.session_state.pending_error = (
+            f"The assistant couldn't respond (Gemini quota exhausted): {e}\n\n"
+            "Your message was saved. Try again in a moment, or use Regenerate below "
+            "once quota is available."
+        )
+    else:
+        m = result.metrics
+        st.session_state.last_metrics = {
+            "llm_calls": m.llm_calls,
+            "tool_calls": m.tool_calls,
+            "prompt_tokens": m.prompt_tokens,
+            "completion_tokens": m.completion_tokens,
+            "latency_ms": m.latency_ms,
+            "estimated_cost_usd": m.estimated_cost_usd,
+        }
+        st.session_state.pending_error = None
+
+
 # "Regenerate" button -- the same idea as the regenerate/retry button under
 # the last reply in ChatGPT/Claude. Deletes the last user+assistant exchange
 # and re-runs it, which is also a natural way to retry after a failure
@@ -231,32 +288,25 @@ if history and history[-1]["role"] == "assistant":
                 db.delete(m)
         if last_user_text and not last_user_text.startswith("[System note:"):
             with st.spinner("Regenerating..."):
-                try:
-                    with get_session() as db:
-                        result = Orchestrator(db, ctx, user_name).handle_turn(last_user_text)
-                except QuotaExceededError as e:
-                    st.error(f"Gemini quota exhausted, can't respond right now: {e}")
-                else:
-                    m = result.metrics
-                    st.session_state.last_metrics = {
-                        "llm_calls": m.llm_calls,
-                        "tool_calls": m.tool_calls,
-                        "prompt_tokens": m.prompt_tokens,
-                        "completion_tokens": m.completion_tokens,
-                        "latency_ms": m.latency_ms,
-                        "estimated_cost_usd": m.estimated_cost_usd,
-                    }
+                _run_turn(last_user_text)
         st.rerun()
 
 # ---------------------------------------------------------------------------
 # Chat input -- ONE box for text and/or an attached image, like Claude's
 # chat box. `accept_file=True` turns the return value from a plain string
 # into a small object with both `.text` and `.files` on it.
+# `submit_mode="stop"` is what turns the send (up-arrow) button into a stop
+# button the moment you hit Enter, for as long as the assistant is still
+# "thinking" -- the same send-button-becomes-stop-button behavior
+# Claude/ChatGPT use. Clicking it cancels this run (the same as clicking
+# "Stop" in Streamlit's own status widget); the next message you send
+# continues normally.
 # ---------------------------------------------------------------------------
 prompt = st.chat_input(
     "Message, or attach a business card photo...",
     accept_file=True,
     file_type=["png", "jpg", "jpeg"],
+    submit_mode="stop",
 )
 
 if prompt:
@@ -306,19 +356,5 @@ if prompt:
     # call forcing a response to nothing.
     if user_text:
         with st.spinner("Thinking..."):
-            try:
-                with get_session() as db:
-                    result = Orchestrator(db, ctx, user_name).handle_turn(user_text)
-            except QuotaExceededError as e:
-                st.error(f"Gemini quota exhausted, can't respond right now: {e}")
-            else:
-                m = result.metrics
-                st.session_state.last_metrics = {
-                    "llm_calls": m.llm_calls,
-                    "tool_calls": m.tool_calls,
-                    "prompt_tokens": m.prompt_tokens,
-                    "completion_tokens": m.completion_tokens,
-                    "latency_ms": m.latency_ms,
-                    "estimated_cost_usd": m.estimated_cost_usd,
-                }
+            _run_turn(user_text)
     st.rerun()
