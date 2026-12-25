@@ -18,6 +18,10 @@ PRICING_PER_1M = {
 
 
 def estimate_cost_usd(model: str, prompt_tokens: int, completion_tokens: int) -> float:
+    """Simple price-per-token multiplication: looks up this model's price
+    table (falling back to the flash price if the model name isn't listed),
+    then multiplies tokens-in and tokens-out by their respective per-token
+    prices and adds them together."""
     prices = PRICING_PER_1M.get(model, PRICING_PER_1M["gemini-3.5-flash"])
     return (prompt_tokens / 1_000_000) * prices["input"] + (
         completion_tokens / 1_000_000

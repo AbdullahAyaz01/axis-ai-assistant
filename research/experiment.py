@@ -13,10 +13,10 @@ Writes research/experiment_results.csv and prints a summary table.
 """
 from __future__ import annotations
 
-import csv
-import sys
-from dataclasses import dataclass
-from pathlib import Path
+import csv  # standard library: write the results table to a .csv file
+import sys  # standard library: used below to add the project root to Python's import path
+from dataclasses import dataclass  # standard library: quick way to build a simple "value" class
+from pathlib import Path  # standard library: file/folder paths
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
@@ -75,6 +75,9 @@ TEST_CASES: list[Case] = [
 
 
 def run_llm_case(case: Case) -> dict:
+    """Runs ONE test utterance through Approach A (Gemini function-calling):
+    one call_llm() call, taking whatever tool it picked first as its
+    predicted intent, and recording real latency/tokens/cost."""
     messages = [
         {"role": "system", "content": MINIMAL_SYSTEM_PROMPT},
         {"role": "user", "content": case.utterance},
@@ -99,7 +102,10 @@ def run_llm_case(case: Case) -> dict:
 
 
 def run_rule_case(case: Case) -> dict:
-    import time
+    """Runs ONE test utterance through Approach B (the regex router) --
+    no network call, so latency is just how long the regex matching itself
+    took (microseconds), and cost is always $0."""
+    import time  # standard library: high-precision timer, used to measure the rule-router's latency
 
     start = time.perf_counter()
     result = rule_classify(case.utterance)
@@ -119,6 +125,9 @@ def run_rule_case(case: Case) -> dict:
 
 
 def main() -> None:
+    """Runs every test case through BOTH approaches, writes all the rows to
+    experiment_results.csv, and prints a short accuracy/latency/cost summary
+    for each approach."""
     rows: list[dict] = []
     quota_hit = False
     for case in TEST_CASES:

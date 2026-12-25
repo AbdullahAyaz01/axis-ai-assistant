@@ -3,7 +3,7 @@ after failure must never create a duplicate record.
 """
 from __future__ import annotations
 
-from app.agent.orchestrator import _get_actionable_pending, _handle_confirm, _open_or_update_pending
+from app.agent.orchestrator import Orchestrator
 from app.auth import SessionContext
 from app.models import Contact, Meeting, ToolCallLog
 from app.tools._failure import ToolFailure, arm_failure, should_fail
@@ -34,6 +34,7 @@ def test_meeting_approval_failure_is_retryable_without_duplicate(db_session):
     db_session.commit()
 
     ctx = SessionContext(user_id="user_a", session_id="s1")
+    orch = Orchestrator(db_session, ctx, "Amina Test")
     payload = {
         "title": "Sync",
         "start": "2030-04-16T15:00:00+05:00",
@@ -41,24 +42,24 @@ def test_meeting_approval_failure_is_retryable_without_duplicate(db_session):
         "attendee_contact_ids": [contact.id],
         "meeting_id": None,
     }
-    _open_or_update_pending(db_session, ctx, "create_meeting", payload)
+    orch._open_or_update_pending("create_meeting", payload)
 
     arm_failure(db_session, "create_or_update_meeting", times=1)
-    first = _handle_confirm(db_session, ctx, approve=True)
+    first = orch._handle_confirm(approve=True)
     assert first["status"] == "failed"
 
-    pending = _get_actionable_pending(db_session, ctx.session_id)
+    pending = orch._get_actionable_pending()
     assert pending.status == "failed"
 
     # Retry: no failure armed this time -> should succeed exactly once.
-    second = _handle_confirm(db_session, ctx, approve=True)
+    second = orch._handle_confirm(approve=True)
     assert second["status"] == "executed"
 
     meetings = db_session.query(Meeting).filter_by(user_id="user_a", title="Sync").all()
     assert len(meetings) == 1
 
     # A further confirm (e.g. the user says "yes" again) must not re-execute.
-    third = _handle_confirm(db_session, ctx, approve=True)
+    third = orch._handle_confirm(approve=True)
     assert third["status"] == "already_executed"
     meetings_after = db_session.query(Meeting).filter_by(user_id="user_a", title="Sync").all()
     assert len(meetings_after) == 1

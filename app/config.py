@@ -1,11 +1,16 @@
-"""Centralized configuration loaded from environment variables / .env."""
+"""Centralized configuration loaded from environment variables / .env.
+
+Every other file in the app reads settings from HERE instead of calling
+os.getenv() directly -- that way there's exactly one place that knows the
+default model name, the database path, etc.
+"""
 from __future__ import annotations
 
-import os
-from datetime import datetime
-from pathlib import Path
+import os  # standard library: read environment variables (os.getenv)
+from datetime import datetime  # standard library: represents a date+time value
+from pathlib import Path  # standard library: file/folder paths that work on both Windows and Linux
 
-from dotenv import load_dotenv
+from dotenv import load_dotenv  # python-dotenv: reads a ".env" file and loads it as environment variables
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 load_dotenv(BASE_DIR / ".env")
@@ -41,7 +46,9 @@ APP_TIMEZONE = os.getenv("APP_TIMEZONE", "Asia/Karachi")
 
 
 def reference_now() -> datetime:
-    """Fixed 'now' for reproducible date tests, matching sample_data/seed_data.json.
+    """Returns the fixed 'today' the whole app uses, parsed from the
+    REFERENCE_NOW setting. Fixed 'now' for reproducible date tests, matching
+    sample_data/seed_data.json.
 
     Kept as a function (not a module-level constant) so tests can monkeypatch
     REFERENCE_NOW via environment variable before this is first called.
@@ -50,4 +57,7 @@ def reference_now() -> datetime:
 
 
 def has_gemini_key() -> bool:
+    """True if a Gemini API key is configured. Used to decide whether to
+    call the real embeddings API or fall back to the offline hashing-trick
+    embedding in app/agent/rag.py."""
     return bool(GEMINI_API_KEY)

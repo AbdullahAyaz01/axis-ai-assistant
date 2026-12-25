@@ -11,9 +11,12 @@ on a common scale.
 """
 from __future__ import annotations
 
-import re
-from dataclasses import dataclass
+import re  # standard library: regular expressions -- pattern-matching on text
+from dataclasses import dataclass  # standard library: quick way to build a simple "value" class
 
+# Each rule is (intent_name, pattern). We check them in order, top to bottom,
+# and the FIRST pattern that matches wins -- so earlier rules effectively
+# have higher priority than later ones. re.I means "case-insensitive".
 _RULES: list[tuple[str, re.Pattern]] = [
     ("set_preference", re.compile(r"\b(never|always|by default|from now on|default(s)? to)\b", re.I)),
     ("search_knowledge", re.compile(r"\b(polic(y|ies)|guideline|rule)s?\b", re.I)),
@@ -30,11 +33,17 @@ _RULES: list[tuple[str, re.Pattern]] = [
 
 @dataclass
 class RuleResult:
+    """One classification result: which intent we guessed, and which regex
+    pattern (if any) matched to produce that guess."""
+
     intent: str
     matched_rule: str | None
 
 
 def classify(text: str) -> RuleResult:
+    """Checks the user's text against every rule in order and returns the
+    first match. If nothing matches, returns intent="unknown". This whole
+    function is the entire "Approach B" baseline -- no AI model involved."""
     for intent, pattern in _RULES:
         if pattern.search(text):
             return RuleResult(intent=intent, matched_rule=pattern.pattern)

@@ -12,7 +12,7 @@ flowchart TD
         TOK["auth.resolve_user(token)\nstatic token -> user_id\nNEVER trusts an id from chat text or the LLM"]
     end
 
-    subgraph Orchestrator["app/agent/orchestrator.py"]
+    subgraph Orchestrator["app/agent/orchestrator.py (Orchestrator class)"]
         SYS["Build system prompt:\nreference_now, active Preferences,\ncurrent PendingAction"]
         LOOP["ReAct tool loop\n(max 6 iterations)"]
         GATE["Approval gate\n(PendingAction + ToolCallLog\nidempotency ledger)"]
@@ -60,13 +60,18 @@ flowchart TD
    `user_id` parameter to the LLM, so there is nothing for the model (or a crafted
    prompt) to override (Feature 8).
 
-2. **Tool execution path** -- `orchestrator.handle_turn` builds a system prompt
-   (current date, active preferences, in-flight pending action), then runs an
-   iterative tool-calling loop against `llm_router.call_llm`. Each tool call is
-   dispatched through `_dispatch_tool`, which always injects the authenticated
+2. **Tool execution path** -- an `Orchestrator` instance (one per conversation turn,
+   bundling the DB session / authenticated user / display name) runs
+   `.handle_turn()`, which builds a system prompt (current date, active
+   preferences, in-flight pending action), then runs an iterative tool-calling
+   loop against `llm_router.call_llm`. Each tool call is dispatched through
+   `Orchestrator._dispatch_tool`, which always injects the authenticated
    `user_id` and catches `ToolFailure`/`ValueError` so a failure is reported back to
    the model as data, never raised as an unhandled exception that could look like a
-   crash to the user.
+   crash to the user. The 6 stateless tools are implemented as `BaseTool` subclasses
+   (`app/agent/tools_base.py`) looked up by name and dispatched polymorphically;
+   `propose_meeting`/`confirm_pending_action` are `Orchestrator` methods since they
+   manage the approval-gate state below.
 
 3. **Approval gate** -- `propose_meeting` never writes to the `Meeting` table; it
    stages a `PendingAction` row (status `awaiting_approval`). Only

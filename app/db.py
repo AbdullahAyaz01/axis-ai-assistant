@@ -2,15 +2,18 @@
 process restarts (Feature 3 requirement)."""
 from __future__ import annotations
 
-from contextlib import contextmanager
-from typing import Iterator
+from contextlib import contextmanager  # standard library: lets a plain function work with Python's "with" syntax
+from typing import Iterator  # standard library: type hint for "a thing you can loop over one at a time"
 
-from sqlalchemy import create_engine
-from sqlalchemy.orm import Session, sessionmaker
+from sqlalchemy import create_engine  # SQLAlchemy: opens the actual connection to the SQLite file
+from sqlalchemy.orm import Session, sessionmaker  # SQLAlchemy: Session = one DB transaction; sessionmaker = factory that creates Sessions
 
 from app.config import DB_PATH
 from app.models import Base
 
+# `engine` is the one object that actually knows how to talk to the SQLite
+# file on disk. `SessionLocal` is a factory: call SessionLocal() any time you
+# want a new, independent database transaction.
 engine = create_engine(f"sqlite:///{DB_PATH}", connect_args={"check_same_thread": False})
 SessionLocal = sessionmaker(bind=engine, expire_on_commit=False)
 

@@ -30,7 +30,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from app.agent.llm_router import QuotaExceededError
-from app.agent.orchestrator import handle_turn
+from app.agent.orchestrator import Orchestrator
 from app.agent.vision import extract_business_card
 from app.auth import AuthError, SessionContext, resolve_user
 from app.db import get_session, init_db
@@ -133,11 +133,14 @@ def main() -> None:
             continue
 
         # This is the real work -- everything above was just slash-commands.
-        # handle_turn() runs the whole "ask the AI, run tools, maybe ask the
-        # AI again" loop and gives back the final reply plus cost/timing info.
+        # We build one Orchestrator for this turn (it bundles the db session,
+        # who's logged in, and their name -- see app/agent/orchestrator.py),
+        # then call .handle_turn(), which runs the whole "ask the AI, run
+        # tools, maybe ask the AI again" loop and gives back the final reply
+        # plus cost/timing info.
         try:
             with get_session() as db:
-                result = handle_turn(db, ctx, user_name, text)
+                result = Orchestrator(db, ctx, user_name).handle_turn(text)
         except QuotaExceededError as e:
             print(f"Gemini quota exhausted, can't respond right now: {e}")
             print("(Your message wasn't lost from a data standpoint, but this turn did not "

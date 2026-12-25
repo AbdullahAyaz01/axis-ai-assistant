@@ -1,7 +1,7 @@
-"""Optional browser GUI -- a thin wrapper around the SAME orchestrator used by
-app/cli.py. No business logic lives here; this file only handles display and
-user input. If you can explain app/cli.py, you can explain this file too --
-it calls the exact same handle_turn() function.
+"""Optional browser GUI -- a thin wrapper around the SAME Orchestrator class
+used by app/cli.py. No business logic lives here; this file only handles
+display and user input. If you can explain app/cli.py, you can explain this
+file too -- it builds the exact same Orchestrator and calls .handle_turn().
 
 Run with:
     streamlit run app/gui.py
@@ -18,7 +18,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import streamlit as st
 
 from app.agent.llm_router import QuotaExceededError
-from app.agent.orchestrator import handle_turn
+from app.agent.orchestrator import Orchestrator
 from app.agent.vision import extract_business_card
 from app.auth import TOKENS, SessionContext, resolve_user
 from app.db import get_session, init_db
@@ -147,14 +147,15 @@ if st.session_state.last_metrics:
     )
 
 # ---------------------------------------------------------------------------
-# New message -- calls the exact same handle_turn() the CLI calls.
+# New message -- builds the exact same Orchestrator class the CLI uses and
+# calls its .handle_turn() method.
 # ---------------------------------------------------------------------------
 user_text = st.chat_input("Type a message...")
 if user_text:
     with st.spinner("Thinking..."):
         try:
             with get_session() as db:
-                result = handle_turn(db, ctx, user_name, user_text)
+                result = Orchestrator(db, ctx, user_name).handle_turn(user_text)
         except QuotaExceededError as e:
             st.error(f"Gemini quota exhausted, can't respond right now: {e}")
         else:

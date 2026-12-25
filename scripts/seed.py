@@ -14,10 +14,10 @@ under the owner declared in each file's header, never exposed to both users.
 """
 from __future__ import annotations
 
-import argparse
-import json
-import sys
-from pathlib import Path
+import argparse  # standard library: parses command-line flags like --reset
+import json  # standard library: reads the seed_data.json fixture file
+import sys  # standard library: used below to add the project root to Python's import path
+from pathlib import Path  # standard library: file/folder paths
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
@@ -30,6 +30,9 @@ FIXTURES_DIR = Path(__file__).resolve().parent.parent / "fixtures"
 
 
 def seed() -> None:
+    """Reads fixtures/seed_data.json and fixtures/policies/*.txt and writes
+    them into the database: users, their contacts/calendar/preferences, and
+    the ingested (chunked + embedded) policy documents."""
     init_db()
     seed_data = json.loads((FIXTURES_DIR / "seed_data.json").read_text(encoding="utf-8"))
 
@@ -84,6 +87,8 @@ def seed() -> None:
 
 
 def main() -> None:
+    """Entry point when you run `python -m scripts.seed`. Reads the
+    --reset flag, optionally wipes the database, then calls seed()."""
     parser = argparse.ArgumentParser()
     parser.add_argument("--reset", action="store_true", help="drop all tables before seeding")
     args = parser.parse_args()

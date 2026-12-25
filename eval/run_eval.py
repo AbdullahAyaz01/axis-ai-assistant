@@ -8,15 +8,15 @@ Usage:
 """
 from __future__ import annotations
 
-import csv
-import sys
-import traceback
-from pathlib import Path
+import csv  # standard library: writes the final results table to a .csv file
+import sys  # standard library: used below to add the project root to Python's import path
+import traceback  # standard library: turns a Python exception into a readable text block
+from pathlib import Path  # standard library: file/folder paths
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from app.agent.llm_router import QuotaExceededError
-from app.agent.orchestrator import handle_turn
+from app.agent.orchestrator import Orchestrator
 from app.auth import SessionContext, resolve_user
 from app.db import get_session
 from app.models import User
@@ -38,6 +38,10 @@ FIELDNAMES = [
 
 
 def run_case(case) -> dict:
+    """Runs ONE eval case end-to-end: logs in as the right user, runs any
+    setup (e.g. arming a simulated failure), plays every scripted chat turn
+    through a real Orchestrator, then runs the case's own `check()` function
+    against the final database state and returns one CSV row's worth of data."""
     user_id = resolve_user(case.user_token)
     ctx = SessionContext(user_id=user_id, session_id=case.session_id)
 
@@ -55,7 +59,7 @@ def run_case(case) -> dict:
 
         for turn in case.turns:
             with get_session() as db:
-                result = handle_turn(db, ctx, user_name, turn)
+                result = Orchestrator(db, ctx, user_name).handle_turn(turn)
             results.append(result)
             total_latency += result.metrics.latency_ms
             total_llm_calls += result.metrics.llm_calls
@@ -89,6 +93,9 @@ def run_case(case) -> dict:
 
 
 def main() -> None:
+    """Runs every case in eval/cases.py in order, stops early and marks the
+    rest 'not_run' if the API quota runs out, then writes everything to
+    eval/evaluation_results.csv."""
     rows = []
     quota_hit_at = None
     for case in CASES:

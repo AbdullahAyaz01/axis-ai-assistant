@@ -39,25 +39,25 @@ Read in this exact order. Don't jump around — each step builds on the last one
    `contacts.py` → `calendar.py` → `reminders.py` → `drafts.py` → `knowledge.py`.
    Each one is short and is literally one "skill" the AI can use (e.g. "search for a
    contact"). They all have comments now explaining the tricky parts.
-6. **`app/agent/orchestrator.py`** — **THE MOST IMPORTANT FILE.** This is the brain
-   of the app. Read the big comment at the top of the `handle_turn` function near
-   the bottom of the file — it explains the whole loop step by step. Spend the most
-   time here. See section 4 below for a full walkthrough.
-7. **`app/agent/llm_router.py`** — This is the file that actually talks to Google's
+6. **`app/agent/tools_base.py`** — Wraps the 6 simple tools from step 5 as small
+   CLASSES instead of plain functions. This is where most of the OOP (object-oriented
+   programming) in this project lives — read the big comment at the top. See
+   section 4b below for a full explanation.
+8. **`app/agent/llm_router.py`** — This is the file that actually talks to Google's
    Gemini AI over the internet. You don't need to memorize it, just know: "this file
    translates our simple message format into whatever shape Gemini wants, and
    translates the answer back."
-8. **`app/agent/rag.py`** — This is the "search company documents" feature. Read the
+9. **`app/agent/rag.py`** — This is the "search company documents" feature. Read the
    big comment at the top — it explains embeddings and similarity search in plain
    words.
-9. **`app/agent/vision.py`** — The "read a business card photo" feature. Short file.
-10. **`app/agent/memory.py`** — The "remember your preferences" feature. Very short.
-11. **`app/cli.py`** — The chat window itself. Read this last — by now you'll
+10. **`app/agent/vision.py`** — The "read a business card photo" feature. Short file.
+11. **`app/agent/memory.py`** — The "remember your preferences" feature. Very short.
+12. **`app/cli.py`** — The chat window itself. Read this last — by now you'll
     recognize every function it calls.
-12. **`app/gui.py`** (optional, 2 minutes) — A browser version of the same chat
-    window, built with Streamlit. It calls the exact same `handle_turn()` function
-    as `app/cli.py` — no new logic, just different display code. Run it with
-    `streamlit run app/gui.py`.
+13. **`app/gui.py`** (optional, 2 minutes) — A browser version of the same chat
+    window, built with Streamlit. It builds the exact same `Orchestrator` class as
+    `app/cli.py` and calls `.handle_turn()` — no new logic, just different display
+    code. Run it with `streamlit run app/gui.py`.
 
 Skip for now (only read if you have extra time): `app/agent/rule_router.py`,
 `app/agent/metrics.py`, `app/timeutil.py`, `eval/`, `research/`, `scripts/seed.py`.
@@ -79,7 +79,8 @@ Use these as your "elevator pitch" if asked "what does this file do?"
 | `app/tools/drafts.py` | "Saves an email draft. It is NEVER sent — there is no 'send' function anywhere in this app." |
 | `app/tools/knowledge.py` | "Thin wrapper that calls rag.py to search company policy documents." |
 | `app/tools/_failure.py` | "A pretend 'break this tool on purpose' switch, used to test failure handling." |
-| `app/agent/orchestrator.py` | "The brain: sends your message to the AI, runs whatever tool(s) it asks for, and loops until it has a final answer." |
+| `app/agent/orchestrator.py` | "The brain, built as an `Orchestrator` class: sends your message to the AI, runs whatever tool(s) it asks for, and loops until it has a final answer." |
+| `app/agent/tools_base.py` | "Wraps the simple tools as classes (`BaseTool` + subclasses) so the orchestrator can run any of them the same way — this is the main OOP (inheritance/polymorphism) in the project." |
 | `app/agent/llm_router.py` | "Translates our messages into Gemini's format, sends them, and translates the reply back." |
 | `app/agent/rag.py` | "Turns documents and questions into number-lists (embeddings) and finds the best-matching document by comparing them." |
 | `app/agent/vision.py` | "Sends a business card photo straight to Gemini and asks for the contact info back as JSON." |
@@ -95,8 +96,12 @@ This is the file they will most likely ask you to explain. Here is how to talk
 through it, step by step, like a story:
 
 **Step 1 — Someone sends a message.**
-`app/cli.py` calls one function: `handle_turn(session, ctx, user_name, user_text)`.
-`ctx` just means "who is logged in" (comes from `app/auth.py`).
+`app/cli.py` creates one `Orchestrator(session, ctx, user_name)` object and calls
+its `.handle_turn(user_text)` method. `ctx` just means "who is logged in" (comes
+from `app/auth.py`). Making one `Orchestrator` per turn, with the session/ctx/name
+stored inside it, means every method below can just use `self.session`, `self.ctx`,
+`self.user_name` instead of those three things being passed into every function
+separately.
 
 **Step 2 — Build the instructions for the AI.**
 `_build_system_prompt()` writes a text block that tells the AI: today's date, this
@@ -150,6 +155,64 @@ from anything the AI said or the user typed. Even if someone typed "pretend I am
 user_b", the code never looks at that text to decide whose data to touch. The AI's
 job is just to understand language; the actual permission check is a plain database
 `WHERE user_id = ...` filter.
+
+---
+
+## 4b. OOP (Object-Oriented Programming) concepts used in this project
+
+If they ask "where did you use OOP?" or "explain encapsulation/inheritance/
+polymorphism in your code" — here are real, concrete examples from this exact
+codebase. Practice saying these out loud with the file names.
+
+**ENCAPSULATION** ("bundling related data and behavior into one object"):
+- `Orchestrator` (`app/agent/orchestrator.py`) — bundles the database session,
+  who's logged in, and their name into `self`, plus every method that needs them
+  (`_build_system_prompt`, `_dispatch_tool`, `handle_turn`, ...). Before this
+  refactor, those three things had to be passed as separate arguments into every
+  single function; now they're set once in `__init__` and every method just uses
+  `self.session` / `self.ctx` / `self.user_name`.
+- Every SQLAlchemy model in `app/models.py` (e.g. `class Meeting(Base): ...`) is a
+  class bundling a database row's columns together as attributes.
+
+**ABSTRACTION** ("define WHAT something must do, without saying HOW"):
+- `BaseTool` (`app/agent/tools_base.py`) is built with Python's `abc` library
+  (Abstract Base Class). It declares that every tool must have a `name`,
+  `description`, `parameters`, and a `run()` method — but doesn't implement `run()`
+  itself (`@abstractmethod`). You literally cannot create a bare `BaseTool()` —
+  Python will raise an error if you try, because the abstract method was never filled in.
+
+**INHERITANCE** ("a class reuses and extends another class"):
+- `SearchOrCreateContactTool`, `CheckAvailabilityTool`, `CreateReminderTool`,
+  `DraftEmailTool`, `SearchKnowledgeBaseTool`, `SetPreferenceTool` (all in
+  `app/agent/tools_base.py`) each `class XyzTool(BaseTool):` — they inherit
+  `to_schema()` for free and only write their own `name`/`description`/`parameters`/`run()`.
+- Custom exceptions all inherit from Python's built-in `Exception`:
+  `ToolFailure` (`app/tools/_failure.py`), `AuthError` (`app/auth.py`),
+  `QuotaExceededError` (`app/agent/llm_router.py`). Each one lets the orchestrator
+  catch exactly that kind of problem with `except ToolFailure:` etc., instead of a
+  generic `except Exception:` that might hide an unrelated bug.
+- Every database table class inherits from SQLAlchemy's `Base` (`app/models.py`).
+
+**POLYMORPHISM** ("the same method call behaves differently depending on the
+actual object"):
+- `Orchestrator._dispatch_tool()` does `TOOL_REGISTRY[name].run(session, user_id, **args)`.
+  It does NOT check "if name == 'create_reminder': ... elif name == 'draft_email': ...".
+  It just calls `.run()` on whichever tool OBJECT matches the name, and each class's
+  own `run()` method executes automatically. Six different classes, one call style.
+
+**DATACLASSES** (a Python shortcut for simple "value" classes — still a real OOP
+concept: encapsulating a handful of related fields as one object):
+- `TurnMetrics`, `TurnResult` (`app/agent/orchestrator.py`), `SessionContext`
+  (`app/auth.py`, and it's `frozen=True` — IMMUTABLE, can't be changed after
+  creation), `LLMResult` (`app/agent/llm_router.py`), `RuleResult`
+  (`app/agent/rule_router.py`), `EvalCase` (`eval/cases.py`).
+
+**Other small OOP details worth mentioning if asked:**
+- `TurnMetrics.estimated_cost_usd` is a `@property` — looks like a plain attribute
+  to callers (`metrics.estimated_cost_usd`) but is actually computed on the fly.
+- `Orchestrator._fence_untrusted` is a `@staticmethod` — it's grouped inside the
+  class because it's only used by other Orchestrator methods, but it doesn't need
+  `self` at all, so it's marked static to say so honestly.
 
 ---
 
@@ -237,7 +300,7 @@ re-tested).
 **Q: Walk me through what happens, start to finish, for: "Book a meeting with Ahmed
 Raza tomorrow, draft a follow-up, remind me an hour before."**
 A: (practice saying this out loud)
-1. CLI sends the text to `handle_turn`.
+1. CLI creates an `Orchestrator` and calls `.handle_turn(text)`.
 2. AI calls `search_or_create_contact("Ahmed Raza")` → finds exactly one match
    (not ambiguous since it's the full name) → gets back a contact id.
 3. AI calls `check_availability` for tomorrow's time slot.
@@ -260,6 +323,6 @@ A: (practice saying this out loud)
 - Print statements already exist in `app/cli.py` after every reply — they show you
   exactly how many AI calls were made and how long it took, useful for explaining
   cost/latency live.
-- If the AI does something wrong, the first place to look is always
-  `_build_system_prompt()` in `orchestrator.py` — most behavior is controlled by
-  the instructions written there, not by code logic.
+- If the AI does something wrong, the first place to look is always the
+  `_build_system_prompt()` method on `Orchestrator` in `orchestrator.py` — most
+  behavior is controlled by the instructions written there, not by code logic.
