@@ -170,9 +170,11 @@ The two confirmed-genuine failures:
   3pm, the model omitted `meeting_id` on the second `propose_meeting` call, creating
   a second, duplicate `Meeting` row instead of updating the first (confirmed by
   querying the DB directly: two separate "Meeting with Usman Tariq" rows). The system
-  prompt and tool description were strengthened afterward to require carrying
-  `meeting_id` forward explicitly (`app/agent/orchestrator.py`); not yet re-verified
-  live to conserve the remaining quota -- flagged in `docs/LIMITATIONS.md`.
+  prompt and tool description were strengthened to require carrying `meeting_id`
+  forward explicitly (`app/agent/orchestrator.py`), then **re-verified with a fresh
+  live run** of the same scenario ("book Thursday 11am" -> approve -> "move to 3pm
+  instead" -> approve): exactly one `Meeting` row existed afterward, correctly
+  updated to 3pm. Fix confirmed, not just assumed.
 - **T14** (near-miss, kept as fail): root-caused directly -- `search_policies`
   correctly returned the superseded v1 policy as its top result for this query, but
   the model's reply claimed no such record existed. Retrieval is confirmed correct;

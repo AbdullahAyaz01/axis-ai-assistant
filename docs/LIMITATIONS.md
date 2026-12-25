@@ -24,18 +24,18 @@
   models were discovered live via `client.models.list()`. Re-verify current model
   names before reusing this code later.
 
-## Confirmed, not-yet-re-verified fix
+## Fixed and re-verified during this session
 
 - **Duplicate meeting on re-approval (found in eval case T08).** When asked to
   change an already-booked meeting's time, `gemini-3.5-flash-lite` omitted the
   existing `meeting_id` on its second `propose_meeting` call, creating a second,
   duplicate `Meeting` row instead of updating the first (confirmed by querying the
   DB directly after the run). The tool description and system prompt in
-  `app/agent/orchestrator.py` were strengthened immediately after to explicitly
-  require carrying `meeting_id` forward when modifying a previously booked meeting.
-  This fix has **not yet been re-verified with a live call** -- the free-tier quota
-  was conserved for the rest of the eval suite instead. Re-run eval case T08 first
-  when quota is next available.
+  `app/agent/orchestrator.py` were strengthened to explicitly require carrying
+  `meeting_id` forward when modifying a previously booked meeting. **Re-verified**
+  with a fresh live run of the same book-then-move-the-time scenario: exactly one
+  `Meeting` row existed afterward, correctly updated to the new time (not a second,
+  duplicate row).
 
 ## Feature-level
 

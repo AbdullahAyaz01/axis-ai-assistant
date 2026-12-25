@@ -74,15 +74,15 @@ assumption.
    already-completed run, fixed in `eval/cases.py`, and documented in
    `eval/evaluation_results.csv`'s `evidence_or_notes` column rather than silently
    edited -- final verified result: 18/20.
-8. **A genuine product bug, found the same way, got a real (if not yet re-verified)
-   fix.** The same root-causing process on case T08 found an actual duplicate-
-   meeting bug: the model omitted `meeting_id` when re-approving a changed meeting
-   time, creating a second `Meeting` row instead of updating the first (confirmed by
-   querying for two same-named meeting rows directly). The system prompt was
-   strengthened to require carrying `meeting_id` forward, but this fix is honestly
-   flagged in `docs/LIMITATIONS.md` as not yet re-verified live, since the remaining
-   free-tier quota was deliberately conserved for the rest of the suite instead of
-   immediately re-testing one case.
+8. **A genuine product bug, found the same way, got a real fix -- then re-verified,
+   not assumed fixed.** The same root-causing process on case T08 found an actual
+   duplicate-meeting bug: the model omitted `meeting_id` when re-approving a changed
+   meeting time, creating a second `Meeting` row instead of updating the first
+   (confirmed by querying for two same-named meeting rows directly). The system
+   prompt was strengthened to require carrying `meeting_id` forward, and then a
+   fresh live conversation (book -> approve -> change time -> approve) was run
+   specifically to check it: the database afterward showed exactly one `Meeting`
+   row, correctly updated.
 
 ## Tools used
 
