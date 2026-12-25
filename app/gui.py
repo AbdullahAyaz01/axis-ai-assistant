@@ -33,6 +33,78 @@ from app.models import ConversationMessage, PendingAction, User
 from app.tools._failure import arm_failure
 
 st.set_page_config(page_title="Personal Assistant", page_icon="\U0001F5D3", layout="centered")
+
+
+def _inject_animations() -> None:
+    """Smooth fade/slide transitions for the chat UI.
+
+    Streamlit renders the whole page as server-side Python, not a React app
+    -- there's no package.json here, and a JS animation library like
+    framer-motion can't be `npm install`-ed into it directly (the only way
+    to use a React library inside Streamlit is to build a full custom
+    Streamlit Component, which needs its own Node/React build pipeline --
+    a lot of extra moving parts for just "make things fade in nicely").
+    This gets the same visual effect the lightweight way: plain CSS
+    `@keyframes` injected once into the page via st.markdown.
+
+    The selectors below (`stChatMessage`, `stButton`, etc.) are Streamlit's
+    own internal `data-testid` attributes, confirmed by inspecting the
+    installed Streamlit version's compiled frontend -- they are not a
+    documented/guaranteed public API, so a future Streamlit version could
+    rename them. If that happens, these rules just silently stop matching
+    (no crash, the page still works -- it just loses the animation).
+    """
+    st.markdown(
+        """
+        <style>
+        @keyframes fadeSlideIn {
+            from { opacity: 0; transform: translateY(10px); }
+            to   { opacity: 1; transform: translateY(0); }
+        }
+        @keyframes fadeScaleIn {
+            from { opacity: 0; transform: scale(0.96); }
+            to   { opacity: 1; transform: scale(1); }
+        }
+        /* Each chat bubble (user or assistant) eases in from below. */
+        [data-testid="stChatMessage"] {
+            animation: fadeSlideIn 0.35s ease-out;
+        }
+        /* Error/success/info banners (e.g. the quota-error banner, the
+           "armed a failure" success message) ease in too, instead of
+           snapping into place. */
+        [data-testid="stAlert"] {
+            animation: fadeSlideIn 0.3s ease-out;
+        }
+        /* The avatar-menu dropdown (Log out, etc.) pops in with a subtle
+           scale, closer to how a real app's account menu opens. */
+        [data-testid="stPopoverBody"] {
+            animation: fadeScaleIn 0.18s ease-out;
+        }
+        /* Buttons get a gentle lift + color transition on hover instead of
+           an instant, flat state change. */
+        [data-testid="stButton"] button,
+        [data-testid="stFormSubmitButton"] button,
+        [data-testid="stPopover"] button {
+            transition: transform 0.15s ease, background-color 0.15s ease,
+                        border-color 0.15s ease;
+        }
+        [data-testid="stButton"] button:hover,
+        [data-testid="stFormSubmitButton"] button:hover,
+        [data-testid="stPopover"] button:hover {
+            transform: translateY(-1px);
+        }
+        /* The chat box grows a soft highlight when focused instead of an
+           abrupt border-color snap. */
+        [data-testid="stChatInput"] {
+            transition: box-shadow 0.2s ease, border-color 0.2s ease;
+        }
+        </style>
+        """,
+        unsafe_allow_html=True,
+    )
+
+
+_inject_animations()
 init_db()
 
 # `st.session_state` is Streamlit's way of remembering values BETWEEN reruns
