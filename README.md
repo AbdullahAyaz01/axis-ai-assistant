@@ -28,8 +28,10 @@ for AI-assisted development notes.
    pip install -r requirements.txt
    ```
 2. Copy `.env.example` to `.env` and set `GEMINI_API_KEY` (free key from
-   https://aistudio.google.com/apikey). Leave the other defaults unless you have a
-   reason to change them -- `REFERENCE_NOW` fixes "today" for reproducible date tests.
+   https://aistudio.google.com/apikey). By default the assistant uses the REAL
+   current date (normal behavior for a live demo). Set `REFERENCE_NOW` to a fixed
+   ISO datetime if you want fully reproducible date-math (eval/run_eval.py and
+   research/experiment.py already pin it internally for their own runs).
 3. Seed the database (creates `data/app.db`, loads `fixtures/seed_data.json` and the
    policy documents under `fixtures/policies/`):
    ```
@@ -63,19 +65,26 @@ streamlit run app/gui.py
 Opens a chat window in your browser (`http://localhost:8501`).
 
 - **Login page** -- a real sign-in screen (token field, or one-click demo buttons for
-  either user) instead of a sidebar dropdown. Nothing else renders until you sign in;
-  "Log out" returns you to it. Sign in as `token_a` or `token_b` to demo isolation
-  between the two users.
+  either user). Nothing else renders until you sign in. Sign in as `token_a` or
+  `token_b` to demo isolation between the two users.
+- **Chat history sidebar, Claude/ChatGPT-style** -- "+ New chat" starts a fresh
+  conversation without discarding the old one; your past conversations for this
+  user are listed below it (auto-titled from your first message), click one to
+  resume it. "🗑️ Delete this chat" permanently removes the currently open one.
+- **Account menu pinned to the bottom-left of the sidebar** -- your name and
+  "Log out", the same placement Claude uses, instead of a top-right button.
 - **One chat box for text AND images** -- like Claude/ChatGPT, the message box
   accepts an attached image alongside your typed text in a single message (the paperclip/attach
   icon in the chat input). Attach `fixtures/business_card.png` and type "Save this
   contact and draft a follow-up" in the same message, or attach it alone first to see
   the extracted fields before deciding what to do.
+- **Send button becomes a stop button while responding** -- same pattern as
+  Claude/ChatGPT; click it to cancel, then send your next message normally.
 - **Regenerate response** -- a button under the last reply, the same idea as
   ChatGPT/Claude's retry/regenerate button: re-runs your last message (useful after a
   simulated failure, without having to type "please retry").
 - **Developer tools** (sidebar, collapsed by default) -- arm a one-shot simulated
-  failure (Feature 7) and reset the conversation.
+  failure (Feature 7).
 
 It builds the exact same `Orchestrator` class as the CLI; there is no separate copy
 of the logic, just a different front door.

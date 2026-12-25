@@ -24,8 +24,10 @@
          repeat a multi-action request -- show the failure reported truthfully in
          the chat, then click "Regenerate response" (or ask again) to show the
          retry succeeding without a duplicate.
-      4. Log out, sign in as `token_b` (Bilal Test) -- show it cannot see
-         `token_a`'s contacts/meetings/preferences.
+      4. Click "+ New chat", show the previous conversation still listed in the
+         sidebar and resumable; Log out (bottom-left of the sidebar), sign in as
+         `token_b` (Bilal Test) -- show it cannot see `token_a`'s
+         contacts/meetings/preferences, and has its own separate chat list.
       5. Attach `fixtures/business_card.png` in the chat box alongside a typed
          message ("Save this contact, draft a follow-up, remind me next week") --
          same box, text + image together, like Claude's attach button -- and the

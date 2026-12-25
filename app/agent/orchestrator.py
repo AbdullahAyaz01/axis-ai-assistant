@@ -44,7 +44,11 @@ MAX_TOOL_LOOP_ITERATIONS = 6
 # How many past chat messages (user+assistant only, not tool calls) we send
 # back to the model each turn. Keeps the prompt small and bounded instead of
 # growing forever -- this is the "don't resend the whole history" design.
-HISTORY_WINDOW = 12
+# Trimmed from 12 -> 8: fewer tokens per call (smaller/faster request) with
+# no loss of capability for the kind of multi-turn corrections this app
+# actually needs ("make it 2pm", "actually Tuesday") -- those only ever look
+# back a message or two, never eight-plus messages deep.
+HISTORY_WINDOW = 8
 
 # These two tools are NOT in TOOL_REGISTRY (app/agent/tools_base.py) because
 # they need extra state only the Orchestrator manages (the in-progress

@@ -9,6 +9,7 @@ from __future__ import annotations
 import os  # standard library: read environment variables (os.getenv)
 from datetime import datetime  # standard library: represents a date+time value
 from pathlib import Path  # standard library: file/folder paths that work on both Windows and Linux
+from zoneinfo import ZoneInfo  # standard library: look up a named timezone, e.g. "Asia/Karachi"
 
 from dotenv import load_dotenv  # python-dotenv: reads a ".env" file and loads it as environment variables
 
@@ -41,19 +42,28 @@ DATA_DIR.mkdir(exist_ok=True)
 # instead of the real dev database.
 DB_PATH = Path(os.getenv("APP_DB_PATH", str(DATA_DIR / "app.db")))
 
-_reference_now_raw = os.getenv("REFERENCE_NOW", "2030-04-15T09:00:00+05:00")
 APP_TIMEZONE = os.getenv("APP_TIMEZONE", "Asia/Karachi")
 
 
 def reference_now() -> datetime:
-    """Returns the fixed 'today' the whole app uses, parsed from the
-    REFERENCE_NOW setting. Fixed 'now' for reproducible date tests, matching
-    sample_data/seed_data.json.
+    """Returns what the whole app treats as 'right now'.
 
-    Kept as a function (not a module-level constant) so tests can monkeypatch
-    REFERENCE_NOW via environment variable before this is first called.
+    By default this is the REAL current date/time (in APP_TIMEZONE) --
+    computed fresh on every call, so the assistant behaves like a normal,
+    live assistant that knows today's actual date, which is what you want
+    for a demo or interview.
+
+    If the REFERENCE_NOW environment variable is set, that FIXED value is
+    returned instead and never changes -- this is what eval/run_eval.py and
+    research/experiment.py set internally (pinned to 2030-04-15, matching
+    fixtures/seed_data.json's own dates), so date-math tests stay fully
+    reproducible run after run. Set it yourself the same way if you want
+    that reproducible behavior interactively too.
     """
-    return datetime.fromisoformat(os.getenv("REFERENCE_NOW", _reference_now_raw))
+    raw = os.getenv("REFERENCE_NOW")
+    if raw:
+        return datetime.fromisoformat(raw)
+    return datetime.now(ZoneInfo(APP_TIMEZONE))
 
 
 def has_gemini_key() -> bool:

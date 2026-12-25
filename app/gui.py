@@ -98,6 +98,19 @@ def _inject_animations() -> None:
         [data-testid="stChatInput"] {
             transition: box-shadow 0.2s ease, border-color 0.2s ease;
         }
+        /* Pins the account/"Log out" section to the BOTTOM of the sidebar
+           (Claude/ChatGPT style) instead of it just sitting wherever it
+           falls in the normal document flow. stSidebarUserContent is
+           Streamlit's own sidebar content wrapper; st-key-account_footer is
+           the class Streamlit generates for st.container(key="account_footer"). */
+        [data-testid="stSidebarUserContent"] {
+            display: flex;
+            flex-direction: column;
+            min-height: calc(100vh - 3rem);
+        }
+        .st-key-account_footer {
+            margin-top: auto;
+        }
         </style>
         """,
         unsafe_allow_html=True,
@@ -141,6 +154,44 @@ def _start_session_as(token: str) -> None:
     st.session_state.auth_token = token
     st.session_state.session_id = str(uuid.uuid4())[:8]
     st.session_state.last_metrics = None
+    st.session_state.pending_error = None
+
+
+def _new_chat() -> None:
+    """Starts a fresh, empty conversation without logging out -- the
+    sidebar's "+ New chat" button. The old conversation isn't deleted; it
+    just stops being the active one and still shows up in the chat list
+    below (same idea as Claude/ChatGPT's "New chat")."""
+    st.session_state.session_id = str(uuid.uuid4())[:8]
+    st.session_state.last_metrics = None
+    st.session_state.pending_error = None
+
+
+def _list_chat_sessions(user_id: str) -> list[dict]:
+    """Returns this user's past conversations, newest first, each with a
+    short title taken from its first real message -- the same way
+    Claude/ChatGPT auto-title a chat from what you first typed, so the
+    sidebar list is actually readable instead of showing raw session ids.
+    """
+    with get_session() as db:
+        rows = (
+            db.query(ConversationMessage)
+            .filter_by(user_id=user_id)
+            .order_by(ConversationMessage.id)
+            .all()
+        )
+    sessions: dict[str, dict] = {}
+    for r in rows:
+        if r.content.startswith("[System note:"):
+            continue  # business-card extraction notes never become a chat's title
+        entry = sessions.setdefault(r.session_id, {"session_id": r.session_id, "title": None})
+        if entry["title"] is None and r.role == "user":
+            text = r.content.strip()
+            entry["title"] = (text[:40] + "...") if len(text) > 40 else text
+        entry["last_id"] = r.id
+    chats = [e for e in sessions.values() if e["title"]]
+    chats.sort(key=lambda e: e["last_id"], reverse=True)
+    return chats
 
 
 # ---------------------------------------------------------------------------
@@ -203,26 +254,10 @@ with get_session() as db:
 
 ctx = SessionContext(user_id=user_id, session_id=st.session_state.session_id)
 
-header_col, avatar_col = st.columns([6, 1])
-with header_col:
-    st.title("Personal Assistant")
-    # Kept visible (not just inside the avatar menu) so isolation between
-    # token_a/token_b is obvious at a glance during a demo, without a click.
-    st.caption(f"Signed in as **{user_name}**")
-with avatar_col:
-    # A small circular "avatar" button with the user's initials that opens a
-    # dropdown (st.popover) with account info + Log out -- the same pattern
-    # Claude/ChatGPT use for their top-right account menu, instead of a bare
-    # "Log out" button sitting in the page.
-    initials = "".join(part[0] for part in user_name.split()[:2]).upper() or "?"
-    st.write("")  # small vertical spacer so the avatar lines up with the title
-    with st.popover(initials, use_container_width=True):
-        st.markdown(f"**{user_name}**")
-        st.caption(f"{user_id} -- session `{ctx.session_id}`")
-        st.divider()
-        if st.button("Log out", use_container_width=True, key="logout_btn"):
-            st.session_state.auth_token = None
-            st.rerun()
+st.title("Personal Assistant")
+# Kept visible so isolation between token_a/token_b is obvious at a glance
+# during a demo, without having to open the sidebar.
+st.caption(f"Signed in as **{user_name}**")
 
 # A real, infrastructure-level failure (not a Feature-7 simulated one) --
 # e.g. the free Gemini API quota ran out mid-request. Read from
@@ -232,18 +267,42 @@ if st.session_state.pending_error:
     st.error(st.session_state.pending_error)
 
 # ---------------------------------------------------------------------------
-# Sidebar: conversation controls + a collapsed "developer tools" section for
-# Feature 7's reproducible failure simulation. Tucked into an expander
-# (closed by default) so the main screen reads like a normal chat app, the
-# same way a real product hides its QA-only switches behind a settings menu.
+# Sidebar -- laid out like Claude/ChatGPT: "+ New chat" at the top, the list
+# of this user's past conversations below it (click one to resume it,
+# exactly like clicking an old chat in Claude's history), a collapsed
+# "developer tools" section for Feature 7's reproducible failure simulation,
+# and the account/"Log out" control pinned to the very bottom (via the CSS
+# in _inject_animations) instead of floating wherever it happens to fall.
 # ---------------------------------------------------------------------------
 with st.sidebar:
-    st.subheader("Conversation")
-    if st.button("Reset this conversation", use_container_width=True):
-        with get_session() as db:
-            db.query(ConversationMessage).filter_by(session_id=ctx.session_id).delete()
-            db.query(PendingAction).filter_by(session_id=ctx.session_id).delete()
+    if st.button("+ New chat", use_container_width=True, type="primary"):
+        _new_chat()
         st.rerun()
+
+    st.subheader("Chats")
+    chats = _list_chat_sessions(user_id)
+    if not chats:
+        st.caption("No conversations yet -- say hello below.")
+    for chat in chats:
+        is_current = chat["session_id"] == ctx.session_id
+        if st.button(
+            chat["title"],
+            key=f"chat_{chat['session_id']}",
+            use_container_width=True,
+            type="primary" if is_current else "secondary",
+        ):
+            st.session_state.session_id = chat["session_id"]
+            st.session_state.last_metrics = None
+            st.session_state.pending_error = None
+            st.rerun()
+
+    if chats:
+        if st.button("\U0001F5D1️ Delete this chat", use_container_width=True):
+            with get_session() as db:
+                db.query(ConversationMessage).filter_by(session_id=ctx.session_id).delete()
+                db.query(PendingAction).filter_by(session_id=ctx.session_id).delete()
+            _new_chat()
+            st.rerun()
 
     with st.expander("\U0001F9EA Developer tools -- simulate a failure (Feature 7)"):
         st.caption(
@@ -267,6 +326,20 @@ with st.sidebar:
             with get_session() as db:
                 arm_failure(db, fail_tool, times=1)
             st.success(f"Armed a one-shot failure for '{fail_tool}'. Ask for that action next.")
+
+    # Bottom-pinned account footer (Claude's "Dev · Free" bottom-left
+    # pattern). st.container(key=...) is what lets the CSS above target and
+    # push this specific block to the bottom of the sidebar.
+    with st.container(key="account_footer"):
+        st.divider()
+        acct_col, logout_col = st.columns([3, 2])
+        with acct_col:
+            st.markdown(f"**{user_name}**")
+            st.caption(user_id)
+        with logout_col:
+            if st.button("Log out", use_container_width=True, key="logout_btn"):
+                st.session_state.auth_token = None
+                st.rerun()
 
 # ---------------------------------------------------------------------------
 # Chat history -- loaded straight from the database (ConversationMessage),

@@ -9,11 +9,18 @@ Usage:
 from __future__ import annotations
 
 import csv  # standard library: writes the final results table to a .csv file
+import os  # standard library: pin REFERENCE_NOW below, before any app module reads it
 import sys  # standard library: used below to add the project root to Python's import path
 import traceback  # standard library: turns a Python exception into a readable text block
 from pathlib import Path  # standard library: file/folder paths
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+# app.config.reference_now() defaults to the REAL current date (for normal,
+# interactive use) unless REFERENCE_NOW is set -- pin it here to the sample
+# data's own epoch so eval cases' date math ("next Thursday", "tomorrow",
+# etc.) stays reproducible against fixtures/seed_data.json run after run.
+os.environ.setdefault("REFERENCE_NOW", "2030-04-15T09:00:00+05:00")
 
 from app.agent.llm_router import QuotaExceededError
 from app.agent.orchestrator import Orchestrator
