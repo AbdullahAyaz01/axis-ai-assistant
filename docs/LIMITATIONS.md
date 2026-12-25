@@ -11,6 +11,12 @@
   remaining cases as `not_run` rather than crashing or fabricating results. A
   production deployment would need a paid-tier key or a provider with a non-trivial
   rate limit.
+- **The daily quota is per Google Cloud project, not per API key.** A second key was
+  generated mid-session expecting a fresh quota; it hit the identical
+  `gemini-3.5-flash` 20/day limit within a handful of calls. Both keys belong to the
+  same underlying project, which is what the quota is actually tracked against --
+  issuing a new key alone does not reset it. A genuinely separate quota pool would
+  need a different Google account/project.
 - **`flash` vs `flash-lite` reliability trade-off.** In manual testing, `flash-lite`
   was 5-10x faster per call but was observed, on one run, to skip the meeting
   approval-gate question and then exhaust the tool-loop iteration budget on a
