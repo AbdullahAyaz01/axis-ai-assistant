@@ -1,5 +1,10 @@
 """Seed/reset the database from fixtures/seed_data.json and fixtures/policies/.
 
+PLAIN-ENGLISH SUMMARY: this is the script that fills an empty database with
+starting data -- two fake users, their contacts/calendar/preferences, and the
+company policy documents. Run this once before using the app, and any time
+you want a clean slate (`--reset` wipes everything first).
+
 Usage:
     python -m scripts.seed            # seed (idempotent-ish: clears and reloads)
     python -m scripts.seed --reset    # drop all tables first, then seed

@@ -1,7 +1,13 @@
-"""SQLAlchemy ORM models. Every user-owned table carries user_id and every
-query against these tables MUST filter by the authenticated session's
-user_id (see app/auth.py) -- never by a value taken from LLM output or
-message text.
+"""This file defines every database table as a Python class (SQLAlchemy
+"ORM models"). Think of each class below as one spreadsheet/table, and each
+field (e.g. `name: Mapped[str]`) as one column. SQLAlchemy turns these into
+real SQLite tables (see app/db.py) and lets the rest of the code read/write
+rows as normal Python objects instead of writing raw SQL.
+
+IMPORTANT RULE (this is how user isolation / Feature 8 is actually enforced):
+every user-owned table has a `user_id` column, and every query against these
+tables MUST filter by the authenticated session's user_id (see app/auth.py)
+-- never by a value taken from the AI model's output or typed chat text.
 """
 from __future__ import annotations
 
@@ -111,7 +117,13 @@ class ConversationMessage(Base):
 
 
 class PendingAction(Base):
-    """In-progress multi-turn action slots (Feature 2) and the single-step
+    """In plain words: this is the "draft meeting waiting for a yes/no"
+    table. One row = one proposed meeting that hasn't been booked for real
+    yet. If the user changes a detail ("actually make it 3pm"), we edit this
+    SAME row instead of making a new one. Once the user says yes, we book
+    the real meeting and flip this row's status to "executed".
+
+    In-progress multi-turn action slots (Feature 2) and the single-step
     approval gate (Feature 6). One row per session+action; updated in place
     as the user corrects details, so follow-ups don't need full history.
     """
@@ -134,7 +146,14 @@ class PendingAction(Base):
 
 
 class ToolCallLog(Base):
-    """Executed-tool ledger used to prevent duplicate side effects on retry
+    """In plain words: this is a "receipt book" -- every time we actually try
+    to book/update a meeting, we tear off one receipt saying either
+    "success" or "failed". Before trying again, we check this book first: if
+    there's already a "success" receipt for this exact attempt, we don't
+    book it a second time. This is what stops a retry (or an accidental
+    double "yes") from creating a duplicate meeting.
+
+    Executed-tool ledger used to prevent duplicate side effects on retry
     after a simulated/real failure (Feature 7). Deliberately NOT unique on
     idempotency_key: a failed attempt and a later successful retry both log
     under the same key. The "never execute twice" guarantee is enforced in
@@ -172,7 +191,13 @@ class PolicyChunk(Base):
 
 
 class FailureToggle(Base):
-    """Reproducible failure injection (Feature 7): when remaining > 0 for a
+    """In plain words: a light switch for "make this tool pretend to break."
+    The CLI's /simulate-fail command sets `remaining` to 1 for a tool name;
+    the next time that tool is called it throws an error on purpose (and
+    `remaining` goes back to 0), so we can demo failure-handling on demand,
+    the same way every time.
+
+    Reproducible failure injection (Feature 7): when remaining > 0 for a
     tool_name, the next matching call raises a simulated ToolFailure and
     `remaining` is decremented.
     """

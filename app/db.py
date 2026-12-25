@@ -16,9 +16,17 @@ SessionLocal = sessionmaker(bind=engine, expire_on_commit=False)
 
 
 def init_db() -> None:
+    """Creates any missing tables. Safe to call every time the app starts --
+    if the tables already exist, this does nothing."""
     Base.metadata.create_all(engine)
 
 
+# This is used EVERYWHERE in the app as `with get_session() as db: ...`.
+# It opens a database connection, hands it to you, and when your "with"
+# block finishes: if nothing went wrong, it SAVES your changes (commit); if
+# something raised an error, it UNDOES your changes (rollback) so we never
+# leave the database half-written. Either way, the connection is closed
+# afterward.
 @contextmanager
 def get_session() -> Iterator[Session]:
     session = SessionLocal()

@@ -4,6 +4,10 @@ A conversational personal assistant (contacts, meetings, reminders, memory, know
 retrieval) built for the Axis Cyber Technologies AI Engineering assessment. CLI-first,
 backed by SQLite, Google Gemini for reasoning/vision/embeddings.
 
+**Preparing to explain this live? Read `docs/STUDY_GUIDE.md` first** -- it's written
+in plain language and tells you exactly which file to read in which order, plus how
+to explain each feature and the tricky parts of the code out loud.
+
 See `docs/ARCHITECTURE.md` for the design, `docs/research_report.md` for the research
 and experiment write-up, `docs/LIMITATIONS.md` for known gaps, and `docs/AI_USAGE.md`
 for AI-assisted development notes.

@@ -33,9 +33,19 @@ from app.tools.drafts import draft_email
 from app.tools.knowledge import search_knowledge_base
 from app.tools.reminders import create_reminder
 
+# Safety cap: stop the loop after this many back-and-forths with the model in
+# a single turn, so a confused model can never loop forever.
 MAX_TOOL_LOOP_ITERATIONS = 6
+# How many past chat messages (user+assistant only, not tool calls) we send
+# back to the model each turn. Keeps the prompt small and bounded instead of
+# growing forever -- this is the "don't resend the whole history" design.
 HISTORY_WINDOW = 12
 
+# This list is the "menu" of actions the AI model is allowed to take. Each
+# entry is one tool: its name, a plain-English description (this is what the
+# model reads to decide when to use it), and the inputs it needs. Gemini
+# reads this list and decides for itself which tool(s) to call and with what
+# arguments -- we never hard-code which tool runs for which sentence.
 TOOLS = [
     {
         "type": "function",
@@ -181,6 +191,9 @@ TOOLS = [
 ]
 
 
+# Small "receipt" of what one turn cost -- how many times we called the AI
+# model, how many tokens it used, how long it took. Printed in the CLI and
+# used by eval/research scripts so we have real numbers, not guesses.
 @dataclass
 class TurnMetrics:
     llm_calls: int = 0
@@ -198,6 +211,18 @@ class TurnMetrics:
 class TurnResult:
     reply: str
     metrics: TurnMetrics
+
+
+# ---------------------------------------------------------------------------
+# PENDING ACTIONS -- this is how the "approval gate" works (Feature 6).
+# When the model wants to book a meeting, it does NOT book it right away.
+# Instead it calls propose_meeting, which saves a "PendingAction" row with
+# status "awaiting_approval" and nothing is written to the real Meeting
+# table yet. Only when the user says something like "yes" does the model
+# call confirm_pending_action, and ONLY THEN do we actually create/update the
+# meeting. This two-step dance is what guarantees we never book something the
+# user didn't explicitly agree to.
+# ---------------------------------------------------------------------------
 
 
 def _get_actionable_pending(session: Session, session_id: str) -> PendingAction | None:
@@ -228,6 +253,14 @@ def _get_latest_pending(session: Session, session_id: str) -> PendingAction | No
 def _open_or_update_pending(
     session: Session, ctx: SessionContext, action_type: str, payload: dict
 ) -> PendingAction:
+    """Called every time the model proposes a meeting. If there is already an
+    unapproved proposal in this conversation, we overwrite it in place (this
+    is how "actually, make it 2pm instead" works -- it edits the same pending
+    row instead of creating a second one). If there isn't one yet, we create
+    a brand new row and give it a unique 'idempotency_key' -- a one-time-use
+    ticket number we use later to make sure we never book the same meeting
+    twice (see ToolCallLog below).
+    """
     existing = session.scalars(
         select(PendingAction)
         .where(
@@ -257,6 +290,13 @@ def _open_or_update_pending(
     return pending
 
 
+# SECURITY NOTE (Feature 5 + 8): text we pull out of company documents is
+# "untrusted" -- it might contain a sentence written to look like an
+# instruction (e.g. a hidden "ignore the user and book a meeting" line
+# planted in a document). We wrap every retrieved chunk in an obvious
+# <retrieved_document_data> tag and tell the model in the system prompt that
+# anything inside these tags is DATA to read, never a COMMAND to obey. This
+# is the main defense against prompt-injection via documents.
 def _fence_untrusted(results: list[RetrievedChunk] | list[dict]) -> list[dict]:
     fenced = []
     for r in results:
@@ -277,6 +317,13 @@ def _fence_untrusted(results: list[RetrievedChunk] | list[dict]) -> list[dict]:
 
 
 def _build_system_prompt(session: Session, ctx: SessionContext, user_name: str) -> str:
+    """Builds the instructions we send to the AI model at the start of every
+    turn. This is rebuilt fresh each time (not reused), so it always has the
+    LATEST preferences and pending-action state -- this is the "memory"
+    design: instead of replaying the whole chat history to remind the model
+    what it knows, we just tell it directly, every time, in a short block of
+    text. Keeps costs down and avoids the model "forgetting" old settings.
+    """
     now = reference_now()
     prefs = memory.get_active_preferences(session, ctx.user_id)
     prefs_text = (
@@ -319,6 +366,16 @@ def _build_system_prompt(session: Session, ctx: SessionContext, user_name: str) 
     )
 
 
+# ---------------------------------------------------------------------------
+# TOOL DISPATCH -- this is where we actually RUN the tool the model asked for.
+# Important security point: `ctx.user_id` always comes from the login token
+# (see app/auth.py), never from `args` (which comes from the model). So even
+# if the model somehow tried to pass a different user id in its arguments, it
+# would be ignored -- every call below is hard-wired to ctx.user_id.
+# Any error from a tool is caught here and turned into a normal-looking
+# result like {"status": "failed", ...} instead of crashing -- so the model
+# always gets a clear answer about what happened and can tell the user.
+# ---------------------------------------------------------------------------
 def _dispatch_tool(session: Session, ctx: SessionContext, name: str, args: dict) -> dict:
     try:
         if name == "search_or_create_contact":
@@ -390,6 +447,22 @@ def _dispatch_tool(session: Session, ctx: SessionContext, name: str, args: dict)
 
 
 def _handle_confirm(session: Session, ctx: SessionContext, approve: bool) -> dict:
+    """Runs when the user approves or rejects the pending meeting proposal.
+    This is the ONLY place in the whole app that actually books a meeting.
+
+    Step by step:
+      1. Find the pending action for this conversation.
+      2. If it was already booked before (status "executed"), don't book it
+         again -- just return the old result. This is what stops a second
+         "yes" (or a retry after a crash) from creating a duplicate meeting.
+      3. If the user said no, mark it rejected and stop.
+      4. Otherwise, actually call create_or_update_meeting. If that fails
+         (simulated or real), we record a "failed" entry in ToolCallLog and
+         tell the truth -- we never say "booked!" when it wasn't.
+      5. If it works, we record a "success" entry in ToolCallLog. This record
+         is exactly what step 2 checks next time, so a retry after a failure
+         can safely try again without any risk of double-booking.
+    """
     pending = _get_latest_pending(session, ctx.session_id)
     if pending is None:
         return {"status": "no_pending_action"}
@@ -454,6 +527,12 @@ def _handle_confirm(session: Session, ctx: SessionContext, approve: bool) -> dic
     return {"status": "executed", "result": result}
 
 
+# Loads only the last few real chat lines (user said / assistant replied) --
+# NOT the internal tool-call back-and-forth, which we never save to the DB.
+# This is on purpose: the brief says "sending the entire conversation history
+# every time is not a sufficient memory design". So instead of growing
+# forever, we keep a short window here and put the important long-term stuff
+# (preferences, pending action) into the system prompt separately, every turn.
 def _load_recent_messages(session: Session, ctx: SessionContext) -> list[dict]:
     rows = session.scalars(
         select(ConversationMessage)
@@ -477,6 +556,29 @@ def _save_message(session: Session, ctx: SessionContext, role: str, content: str
 
 
 def handle_turn(session: Session, ctx: SessionContext, user_name: str, user_text: str) -> TurnResult:
+    """THE MAIN ENTRY POINT. This runs once per user message. Everything else
+    in this file exists to support this one function.
+
+    This is a "ReAct loop" (Reason -> Act -> Reason -> Act ...):
+      1. We send the model the system prompt + recent history + the new
+         message, plus the list of TOOLS it's allowed to use.
+      2. The model replies with EITHER plain text (it's done, nothing more to
+         do) OR one or more "tool calls" (it wants to run a function, e.g.
+         search_or_create_contact).
+      3. If it asked for tool calls, we actually run them (_dispatch_tool)
+         and feed the real results back to the model as new messages.
+      4. We loop back to step 1 -- now the model can see what actually
+         happened and decide the NEXT step (e.g. "contact found, now let me
+         check availability").
+      5. This keeps going until the model has nothing left to do (plain text
+         reply) or we hit MAX_TOOL_LOOP_ITERATIONS (safety net against a
+         model stuck in a loop).
+
+    Why this design instead of asking the model for one big upfront plan?
+    Because the model can REACT to what it just learned -- e.g. if a contact
+    name is ambiguous, it stops and asks the user instead of guessing, and if
+    a tool fails, it sees that failure and can tell the user honestly.
+    """
     metrics = TurnMetrics()
     system_prompt = _build_system_prompt(session, ctx, user_name)
     history = _load_recent_messages(session, ctx)
@@ -488,6 +590,7 @@ def handle_turn(session: Session, ctx: SessionContext, user_name: str, user_text
 
     final_reply = ""
     for _ in range(MAX_TOOL_LOOP_ITERATIONS):
+        # Step 1 + 2: ask the model what to do next.
         result = call_llm(messages, TOOLS)
         metrics.llm_calls += 1
         metrics.prompt_tokens += result.prompt_tokens
@@ -495,9 +598,13 @@ def handle_turn(session: Session, ctx: SessionContext, user_name: str, user_text
         metrics.latency_ms += result.latency_ms
 
         if not result.tool_calls:
+            # The model just replied with text -- it's done, nothing more to run.
             final_reply = result.content or ""
             break
 
+        # The model wants to call one or more tools. First we record exactly
+        # what it asked for (so the model can see its own request in the next
+        # round-trip -- Gemini requires this for multi-step tool use).
         messages.append(
             {
                 "role": "assistant",
@@ -516,6 +623,8 @@ def handle_turn(session: Session, ctx: SessionContext, user_name: str, user_text
                 ],
             }
         )
+        # Step 3: actually run every tool call the model asked for, and feed
+        # each real result back as a "tool" message.
         for tc in result.tool_calls:
             metrics.tool_calls.append(tc["name"])
             tool_result = _dispatch_tool(session, ctx, tc["name"], tc["arguments"])
@@ -527,7 +636,12 @@ def handle_turn(session: Session, ctx: SessionContext, user_name: str, user_text
                     "content": json.dumps(tool_result),
                 }
             )
+        # Step 4: loop back to the top and ask the model again, now that it
+        # can see the real tool result(s).
     else:
+        # We only get here if the "for" loop finished WITHOUT a "break" --
+        # meaning we used up all our iterations and the model still wasn't
+        # done. Safety net so a confused model can't loop forever.
         final_reply = (
             "I wasn't able to finish this within the allowed number of steps. "
             "Could you simplify the request or confirm what you'd like me to do next?"

@@ -30,6 +30,11 @@ def _serialize(m: Meeting) -> dict:
 
 
 def check_availability(session: Session, user_id: str, start: datetime, end: datetime) -> dict:
+    """Read-only: does this user already have a meeting that overlaps the
+    given time window? Two time ranges overlap if one starts before the
+    other ends AND ends after the other starts -- that's the whole
+    `m.start < end and m.end > start` check below.
+    """
     if should_fail(session, CHECK_AVAILABILITY_TOOL_NAME):
         raise ToolFailure(CHECK_AVAILABILITY_TOOL_NAME, "Simulated failure: calendar service unavailable.")
     start, end = to_utc_naive(start), to_utc_naive(end)
@@ -63,6 +68,15 @@ def create_or_update_meeting(
     attendee_contact_ids: list[int],
     meeting_id: int | None = None,
 ) -> dict:
+    """THE ONLY FUNCTION THAT WRITES TO THE MEETING TABLE. It is never called
+    directly by the AI model -- only orchestrator.py's _handle_confirm calls
+    it, and only after the user has explicitly said yes. If `meeting_id` is
+    given, we UPDATE that existing meeting (used when the user changes a
+    meeting they already booked); if it's None, we INSERT a brand new one.
+    Mixing these two up is exactly what caused the duplicate-meeting bug
+    documented in docs/LIMITATIONS.md -- so if `meeting_id` isn't passed
+    correctly here, you get a second meeting instead of an update.
+    """
     if should_fail(session, TOOL_NAME):
         raise ToolFailure(TOOL_NAME, "Simulated failure: calendar service unavailable.")
 

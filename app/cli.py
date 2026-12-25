@@ -1,4 +1,12 @@
-"""Primary demo interface.
+"""Primary demo interface -- a simple command-line chat window.
+
+PLAIN-ENGLISH SUMMARY: this is the "front door" of the app. It logs you in
+with a fake token (so we can demo two separate, isolated users), then just
+loops forever: read one line you type, hand it to the orchestrator
+(app/agent/orchestrator.py) which does all the real thinking, print its
+reply. A few special "/" commands (like /simulate-fail) are handled directly
+here instead of going through the AI model, since they're testing tools, not
+real user requests.
 
 Usage:
     python -m app.cli --user token_a
@@ -36,6 +44,9 @@ def main() -> None:
     parser.add_argument("--session", default=None, help="session id (default: random)")
     args = parser.parse_args()
 
+    # The token (e.g. "token_a") is looked up in app/auth.py's TOKENS dict to
+    # get a real user_id. Everything from this point on in the whole program
+    # uses THIS user_id -- never anything typed by the user in chat.
     try:
         user_id = resolve_user(args.user)
     except AuthError as e:
@@ -56,6 +67,8 @@ def main() -> None:
         "/upload-card <path> to extract a business card.\n"
     )
 
+    # Main loop: read one line, handle it, print a reply, repeat forever
+    # until the user types /quit or presses Ctrl-C.
     while True:
         try:
             text = input("> ").strip()
@@ -119,6 +132,9 @@ def main() -> None:
             print("(Extraction noted in conversation -- now tell me what to do with it.)")
             continue
 
+        # This is the real work -- everything above was just slash-commands.
+        # handle_turn() runs the whole "ask the AI, run tools, maybe ask the
+        # AI again" loop and gives back the final reply plus cost/timing info.
         try:
             with get_session() as db:
                 result = handle_turn(db, ctx, user_name, text)

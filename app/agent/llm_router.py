@@ -1,5 +1,14 @@
 """Approach A (production path): Gemini native function-calling.
 
+PLAIN-ENGLISH SUMMARY: this file is the ONLY place in the app that talks to
+Google's Gemini API. Everywhere else in the code (orchestrator.py, etc.)
+works with a simple, generic message format (plain dicts with "role" and
+"content", like OpenAI's chat format). This file's job is to translate that
+generic format into whatever shape Gemini's SDK actually wants, send the
+request, and translate the response back into a simple `LLMResult`. If we
+ever swapped to a different AI provider, this is the only file we'd need to
+rewrite -- the rest of the app doesn't know or care which AI is being used.
+
 Stateless wrapper around one generate_content call so the orchestrator's
 ReAct-style loop can call it repeatedly. The public interface (call_llm ->
 LLMResult) is provider-agnostic by design -- orchestrator.py and
@@ -52,7 +61,11 @@ class LLMResult:
 
 
 def _schema_to_gemini(schema):
-    """Recursively uppercases JSON-Schema 'type' values for Gemini's Schema format."""
+    """Our TOOLS list (in orchestrator.py) describes each tool's inputs using
+    normal JSON-Schema, e.g. {"type": "string"}. Gemini wants the same idea
+    but spelled in UPPERCASE, e.g. {"type": "STRING"}. This function just
+    walks the schema and uppercases every "type" field, recursively (so it
+    also fixes nested "properties" and "items")."""
     if not isinstance(schema, dict):
         return schema
     out = {}
@@ -85,7 +98,14 @@ def _tools_to_gemini(tools: list[dict]):
 
 
 def _messages_to_gemini(messages: list[dict]):
-    """Splits out the system prompt and converts the rest into Gemini Content."""
+    """Gemini doesn't use a flat list of {role, content} messages like OpenAI
+    does. Instead it wants: one separate "system_instruction" string, plus a
+    list of "Content" objects where each one is tagged role="user" or
+    role="model" (Gemini calls the assistant "model", not "assistant").
+    So this function walks our generic message list and builds both pieces.
+    A tool result is represented to Gemini as a "function_response" wrapped
+    in a role="user" Content -- a bit unusual, but that's Gemini's protocol.
+    """
     from google.genai import types
 
     system_instruction = None
@@ -196,6 +216,12 @@ def _generate_with_retry(client, contents, gen_config_kwargs, max_attempts: int 
 
 
 def call_llm(messages: list[dict], tools: list[dict]) -> LLMResult:
+    """The one function everything else calls. Sends one request to Gemini
+    and hands back a simple, clean result: either plain text (the model is
+    done talking) or a list of tool_calls (the model wants to run function(s)).
+    orchestrator.py calls this in a loop, feeding tool results back in via
+    `messages`, until the model stops asking for tools.
+    """
     from google.genai import types
 
     client = _get_client()
@@ -215,6 +241,10 @@ def call_llm(messages: list[dict], tools: list[dict]) -> LLMResult:
     resp = _generate_with_retry(client, contents, gen_config_kwargs)
     latency_ms = (time.perf_counter() - start) * 1000
 
+    # Gemini's response is a list of "parts" -- each part is either a chunk of
+    # plain text OR a function call the model wants to make. We separate them
+    # here: all text parts get joined into content_text, all function-call
+    # parts get collected into tool_calls.
     content_text = None
     tool_calls = []
     candidate = resp.candidates[0] if resp.candidates else None

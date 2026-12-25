@@ -1,11 +1,24 @@
 """Policy ingestion and retrieval for Feature 5 (knowledge-based responses).
+This is the "RAG" (Retrieval-Augmented Generation) part of the project.
 
-Two retrieval paths are supported:
-  - OpenAI embeddings + cosine similarity (used when OPENAI_API_KEY is set) --
-    the primary, graded approach.
-  - A deterministic offline hashing-trick bag-of-words vector -- a fallback so
-    ingestion/retrieval still function with no API key (documented as
-    degraded-quality, not the approach being evaluated).
+PLAIN-ENGLISH SUMMARY of how RAG works here:
+  1. INGEST (ingest_policy_file): read a policy .txt file, split it into
+     paragraphs ("chunks"), turn each chunk into a list of numbers (an
+     "embedding") that captures its MEANING, and save it to the database.
+  2. SEARCH (search_policies): when the user asks a question, turn the
+     QUESTION into an embedding the same way, then compare it to every saved
+     chunk's embedding using "cosine similarity" (a math formula that gives a
+     score from -1 to 1 for how similar two vectors are -- closer to 1 means
+     more similar in meaning). Return the best-matching chunks.
+  3. The AI model then reads those chunks and answers using them, instead of
+     making something up.
+
+Two ways to turn text into an embedding are supported:
+  - Gemini's embedding API (used when GEMINI_API_KEY is set) -- the real,
+    good-quality approach, used whenever a key is available.
+  - A simple offline "hashing trick" (count word frequencies into a fixed-size
+    vector) -- a low-quality fallback so the code still runs with no API key.
+    Not the approach actually being evaluated, just keeps things from crashing.
 
 Visibility is enforced by owner_user_id: a user can only retrieve chunks they
 own (sample_data's private_user_b.txt must never surface for user_a and vice
@@ -78,6 +91,11 @@ class ParsedPolicy:
     chunks: list[str]
 
 
+# Reads one policy .txt file and pulls out its header info (Owner / Version
+# / Status lines at the top) plus splits the rest of the text into separate
+# paragraphs. Each paragraph becomes one "chunk" that gets its own embedding
+# -- smaller chunks mean more precise search results (we match on exactly the
+# paragraph that's relevant, not the whole document).
 def parse_policy_file(path: Path, default_owner: str) -> ParsedPolicy:
     raw = path.read_text(encoding="utf-8")
     lines = raw.splitlines()
@@ -152,12 +170,24 @@ class RetrievedChunk:
 def search_policies(
     session: Session, user_id: str, query: str, top_k: int = 3
 ) -> list[RetrievedChunk]:
+    """The main search function. Given a question, finds the most relevant
+    policy chunks THIS USER is allowed to see.
+
+    Isolation note: the `WHERE owner_user_id == user_id` below is the ONLY
+    thing that decides what's visible -- so user_b's private policy can never
+    be returned here for user_a, no matter what the AI model or the chat text
+    says. This is enforced in the database query, not by asking the model
+    nicely.
+    """
     rows = session.scalars(
         select(PolicyChunk).where(PolicyChunk.owner_user_id == user_id)
     ).all()
     if not rows:
         return []
 
+    # Turn the question into an embedding, then score every chunk by how
+    # similar its embedding is to the question's embedding (1.0 = identical
+    # meaning, 0 = unrelated). Sort so the best match comes first.
     query_vec = embed_text(query)
     scored = [
         RetrievedChunk(
@@ -171,6 +201,13 @@ def search_policies(
     ]
     scored.sort(key=lambda c: c.score, reverse=True)
 
+    # Active-vs-superseded policy handling: external_meetings_v1.txt (old,
+    # superseded) and external_meetings_v2.txt (current, active) both talk
+    # about the same topic. Normally we want to hide the old one and only
+    # show the current policy. BUT if the user is explicitly asking about
+    # history ("what was the OLD policy", "what did it used to say"), we
+    # should show the old one too. This line checks the question for
+    # history-related words to decide which mode we're in.
     wants_history = bool(re.search(r"\b(old|previous|superseded|history|used to)\b", query, re.I))
     if not wants_history:
         best_active_per_topic: dict[str, RetrievedChunk] = {}

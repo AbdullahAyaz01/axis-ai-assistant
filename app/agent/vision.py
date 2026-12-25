@@ -35,6 +35,15 @@ FIELDS = ["name", "title", "company", "email", "phone", "website"]
 
 
 def extract_business_card(image_path: Path) -> dict:
+    """Sends the business-card image straight to Gemini (it can read images
+    natively, same as it reads text) along with instructions asking for a
+    JSON object back. This is the whole "OCR"/extraction step -- no separate
+    image-reading library needed, the AI model does it directly.
+
+    `response_mime_type="application/json"` tells Gemini to guarantee its
+    reply IS valid JSON (not markdown, not extra chat text around it), so we
+    can safely json.loads() it below.
+    """
     from google.genai import types
 
     client = _get_client()
@@ -54,6 +63,9 @@ def extract_business_card(image_path: Path) -> dict:
     try:
         data = json.loads(text)
     except json.JSONDecodeError:
+        # Extremely rare since we asked for guaranteed JSON, but if parsing
+        # ever fails, fail safe: mark every field as low-confidence instead
+        # of crashing or guessing.
         return {
             "parse_error": True,
             "raw_response": text,
@@ -61,6 +73,10 @@ def extract_business_card(image_path: Path) -> dict:
             **{f: None for f in FIELDS},
         }
 
+    # Make sure every expected key is present even if the model skipped one,
+    # and make sure any missing field (like the business card's missing
+    # phone number) is flagged as low-confidence so the orchestrator/user
+    # gets asked to confirm it before we save it as a contact.
     for f in FIELDS:
         data.setdefault(f, None)
     data.setdefault("low_confidence_fields", [f for f in FIELDS if not data.get(f)])
