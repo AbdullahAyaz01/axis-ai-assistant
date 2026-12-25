@@ -21,6 +21,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
+from app.agent.llm_router import QuotaExceededError
 from app.agent.orchestrator import handle_turn
 from app.agent.vision import extract_business_card
 from app.auth import AuthError, SessionContext, resolve_user
@@ -92,7 +93,11 @@ def main() -> None:
             if not image_path.exists():
                 print(f"File not found: {image_path}")
                 continue
-            extracted = extract_business_card(image_path)
+            try:
+                extracted = extract_business_card(image_path)
+            except Exception as e:  # noqa: BLE001 -- surface any Gemini error cleanly, don't crash the REPL
+                print(f"Business card extraction failed: {e}")
+                continue
             print("Extracted fields:")
             print(json.dumps(extracted, indent=2))
             if extracted.get("low_confidence_fields"):
@@ -114,8 +119,14 @@ def main() -> None:
             print("(Extraction noted in conversation -- now tell me what to do with it.)")
             continue
 
-        with get_session() as db:
-            result = handle_turn(db, ctx, user_name, text)
+        try:
+            with get_session() as db:
+                result = handle_turn(db, ctx, user_name, text)
+        except QuotaExceededError as e:
+            print(f"Gemini quota exhausted, can't respond right now: {e}")
+            print("(Your message wasn't lost from a data standpoint, but this turn did not "
+                  "get a model response. Try again later or switch GEMINI_MODEL.)")
+            continue
 
         print(result.reply)
         m = result.metrics
