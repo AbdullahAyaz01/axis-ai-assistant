@@ -11,6 +11,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.models import Contact, Meeting
+from app.timeutil import to_app_tz_isoformat, to_utc_naive
 from app.tools._failure import ToolFailure, should_fail
 
 TOOL_NAME = "create_or_update_meeting"
@@ -20,14 +21,15 @@ def _serialize(m: Meeting) -> dict:
     return {
         "id": m.id,
         "title": m.title,
-        "start": m.start.isoformat(),
-        "end": m.end.isoformat(),
+        "start": to_app_tz_isoformat(m.start),
+        "end": to_app_tz_isoformat(m.end),
         "attendees": [int(x) for x in m.attendees.split(",") if x],
         "status": m.status,
     }
 
 
 def check_availability(session: Session, user_id: str, start: datetime, end: datetime) -> dict:
+    start, end = to_utc_naive(start), to_utc_naive(end)
     rows = session.scalars(
         select(Meeting).where(Meeting.user_id == user_id, Meeting.status == "confirmed")
     ).all()
@@ -61,6 +63,7 @@ def create_or_update_meeting(
     if should_fail(session, TOOL_NAME):
         raise ToolFailure(TOOL_NAME, "Simulated failure: calendar service unavailable.")
 
+    start, end = to_utc_naive(start), to_utc_naive(end)
     check = validate_attendee_ids(session, user_id, attendee_contact_ids)
     if check["invalid"]:
         raise ValueError(f"Attendee ids not owned by this user: {check['invalid']}")

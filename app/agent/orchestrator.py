@@ -197,13 +197,27 @@ class TurnResult:
     metrics: TurnMetrics
 
 
-def _get_active_pending(session: Session, session_id: str) -> PendingAction | None:
+def _get_actionable_pending(session: Session, session_id: str) -> PendingAction | None:
+    """The pending action still awaiting a decision/retry -- shown in the
+    system prompt and acted on by a fresh approve/reject."""
     return session.scalars(
         select(PendingAction)
         .where(
             PendingAction.session_id == session_id,
             PendingAction.status.in_(["awaiting_approval", "failed"]),
         )
+        .order_by(PendingAction.id.desc())
+    ).first()
+
+
+def _get_latest_pending(session: Session, session_id: str) -> PendingAction | None:
+    """The most recent pending action regardless of status -- used to detect
+    a stray repeat confirmation after the action already executed/rejected,
+    so we can report that truthfully instead of a generic 'nothing pending'.
+    """
+    return session.scalars(
+        select(PendingAction)
+        .where(PendingAction.session_id == session_id)
         .order_by(PendingAction.id.desc())
     ).first()
 
@@ -265,7 +279,7 @@ def _build_system_prompt(session: Session, ctx: SessionContext, user_name: str) 
     prefs_text = (
         "\n".join(f"- {k}: {v}" for k, v in prefs.items()) if prefs else "(none stored yet)"
     )
-    pending = _get_active_pending(session, ctx.session_id)
+    pending = _get_actionable_pending(session, ctx.session_id)
     pending_text = "(none)"
     if pending:
         pending_text = (
@@ -369,25 +383,27 @@ def _dispatch_tool(session: Session, ctx: SessionContext, name: str, args: dict)
 
 
 def _handle_confirm(session: Session, ctx: SessionContext, approve: bool) -> dict:
-    pending = _get_active_pending(session, ctx.session_id)
+    pending = _get_latest_pending(session, ctx.session_id)
     if pending is None:
         return {"status": "no_pending_action"}
+
+    if pending.status == "executed":
+        existing_log = session.scalars(
+            select(ToolCallLog).where(
+                ToolCallLog.idempotency_key == pending.idempotency_key,
+                ToolCallLog.status == "success",
+            )
+        ).first()
+        result = json.loads(existing_log.result_json) if existing_log else None
+        return {"status": "already_executed", "result": result}
+
+    if pending.status == "rejected":
+        return {"status": "already_rejected"}
 
     if not approve:
         pending.status = "rejected"
         session.flush()
         return {"status": "rejected"}
-
-    existing_log = session.scalars(
-        select(ToolCallLog).where(
-            ToolCallLog.idempotency_key == pending.idempotency_key,
-            ToolCallLog.status == "success",
-        )
-    ).first()
-    if existing_log:
-        pending.status = "executed"
-        session.flush()
-        return {"status": "already_executed", "result": json.loads(existing_log.result_json)}
 
     payload = json.loads(pending.payload_json)
     try:
@@ -487,6 +503,7 @@ def handle_turn(session: Session, ctx: SessionContext, user_name: str, user_text
                             "name": tc["name"],
                             "arguments": json.dumps(tc["arguments"]),
                         },
+                        "_thought_signature": tc.get("_thought_signature"),
                     }
                     for tc in result.tool_calls
                 ],

@@ -12,7 +12,6 @@ from __future__ import annotations
 import argparse
 import json
 import sys
-from datetime import datetime
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
@@ -20,6 +19,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from app.agent.rag import ingest_policy_file
 from app.db import get_session, init_db, reset_db
 from app.models import Contact, Meeting, Preference, Reminder, User
+from app.timeutil import parse_iso_to_utc_naive
 
 FIXTURES_DIR = Path(__file__).resolve().parent.parent / "fixtures"
 
@@ -51,8 +51,8 @@ def seed() -> None:
                     Meeting(
                         user_id=uid,
                         title=m["title"],
-                        start=datetime.fromisoformat(m["start"]),
-                        end=datetime.fromisoformat(m["end"]),
+                        start=parse_iso_to_utc_naive(m["start"]),
+                        end=parse_iso_to_utc_naive(m["end"]),
                         status="confirmed",
                     )
                 )
@@ -63,7 +63,7 @@ def seed() -> None:
                     Reminder(
                         user_id=uid,
                         text=r["text"],
-                        remind_at=datetime.fromisoformat(r["remind_at"]),
+                        remind_at=parse_iso_to_utc_naive(r["remind_at"]),
                     )
                 )
 

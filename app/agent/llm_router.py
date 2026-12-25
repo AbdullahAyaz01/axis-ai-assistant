@@ -96,7 +96,10 @@ def _messages_to_gemini(messages: list[dict]):
                     types.Part(
                         function_call=types.FunctionCall(
                             name=fn["name"], args=json.loads(fn["arguments"])
-                        )
+                        ),
+                        # Required by Gemini 3.x thinking models to preserve
+                        # reasoning continuity across a turn's tool-call loop.
+                        thought_signature=tc.get("_thought_signature"),
                     )
                 )
             contents.append(types.Content(role="model", parts=parts))
@@ -123,14 +126,20 @@ def call_llm(messages: list[dict], tools: list[dict]) -> LLMResult:
     system_instruction, contents = _messages_to_gemini(messages)
     gemini_tool = _tools_to_gemini(tools)
 
+    gen_config_kwargs: dict = {
+        "system_instruction": system_instruction,
+        "tools": [gemini_tool],
+    }
+    if config.GEMINI_THINKING_BUDGET is not None:
+        gen_config_kwargs["thinking_config"] = types.ThinkingConfig(
+            thinking_budget=config.GEMINI_THINKING_BUDGET
+        )
+
     start = time.perf_counter()
     resp = client.models.generate_content(
         model=config.GEMINI_MODEL,
         contents=contents,
-        config=types.GenerateContentConfig(
-            system_instruction=system_instruction,
-            tools=[gemini_tool],
-        ),
+        config=types.GenerateContentConfig(**gen_config_kwargs),
     )
     latency_ms = (time.perf_counter() - start) * 1000
 
@@ -145,16 +154,25 @@ def call_llm(messages: list[dict], tools: list[dict]) -> LLMResult:
                         "id": f"call_{i}",
                         "name": part.function_call.name,
                         "arguments": dict(part.function_call.args or {}),
+                        "_thought_signature": getattr(part, "thought_signature", None),
                     }
                 )
             elif getattr(part, "text", None):
                 content_text = (content_text or "") + part.text
 
     usage = resp.usage_metadata
+    # Thinking models (gemini-3.x) bill "thought" tokens as output tokens even
+    # though they never appear in content_text -- fold them into completion_tokens
+    # so cost estimates aren't silently understated.
+    completion_tokens = 0
+    if usage:
+        completion_tokens = (usage.candidates_token_count or 0) + (
+            usage.thoughts_token_count or 0
+        )
     return LLMResult(
         content=content_text,
         tool_calls=tool_calls,
         prompt_tokens=usage.prompt_token_count if usage else 0,
-        completion_tokens=usage.candidates_token_count if usage else 0,
+        completion_tokens=completion_tokens,
         latency_ms=latency_ms,
     )

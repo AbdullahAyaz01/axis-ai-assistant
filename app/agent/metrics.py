@@ -10,14 +10,15 @@ within free-tier rate limits cost $0), so these figures are reported as an
 from __future__ import annotations
 
 PRICING_PER_1M = {
+    "gemini-3.5-flash": {"input": 0.30, "output": 2.50},
+    "gemini-3.5-flash-lite": {"input": 0.10, "output": 0.40},
     "gemini-2.5-flash": {"input": 0.30, "output": 2.50},
-    "gemini-2.0-flash": {"input": 0.10, "output": 0.40},
-    "text-embedding-004": {"input": 0.0, "output": 0.0},  # free, no paid tier at time of writing
+    "gemini-embedding-001": {"input": 0.15, "output": 0.0},
 }
 
 
 def estimate_cost_usd(model: str, prompt_tokens: int, completion_tokens: int) -> float:
-    prices = PRICING_PER_1M.get(model, PRICING_PER_1M["gemini-2.5-flash"])
+    prices = PRICING_PER_1M.get(model, PRICING_PER_1M["gemini-3.5-flash"])
     return (prompt_tokens / 1_000_000) * prices["input"] + (
         completion_tokens / 1_000_000
     ) * prices["output"]

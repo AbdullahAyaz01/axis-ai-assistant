@@ -14,7 +14,6 @@ from sqlalchemy import (
     Integer,
     String,
     Text,
-    UniqueConstraint,
 )
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
@@ -136,11 +135,14 @@ class PendingAction(Base):
 
 class ToolCallLog(Base):
     """Executed-tool ledger used to prevent duplicate side effects on retry
-    after a simulated/real failure (Feature 7).
+    after a simulated/real failure (Feature 7). Deliberately NOT unique on
+    idempotency_key: a failed attempt and a later successful retry both log
+    under the same key. The "never execute twice" guarantee is enforced in
+    app.agent.orchestrator, which checks for an existing status='success'
+    row before executing -- not by a DB constraint.
     """
 
     __tablename__ = "tool_call_log"
-    __table_args__ = (UniqueConstraint("idempotency_key", name="uq_tool_call_idempotency"),)
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     user_id: Mapped[str] = mapped_column(ForeignKey("users.id"), index=True)
