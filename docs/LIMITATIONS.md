@@ -59,11 +59,11 @@
 
 ## Feature-level
 
-- **Business-card extraction (Feature 4)** is CLI-driven (`/upload-card <path>`),
-  not a drag-and-drop/HTTP upload -- there is no web UI in this deliverable. The
-  extracted JSON is injected into conversation history as a system-authored note so
-  the next natural-language turn can act on it; this is a reasonable but
-  CLI-specific integration point.
+- **Business-card extraction (Feature 4)** is available both ways: `/upload-card
+  <path>` in the CLI, and a drag-and-drop attach directly in the GUI's chat box
+  (`app/gui.py`, `st.chat_input(accept_file=True)`). Either path extracts the image
+  and injects the result into conversation history as a system-authored note so the
+  next natural-language turn can act on it.
 - **Duplicate-request prevention beyond the failure/retry path (Feature 7)** is
   best-effort, not structurally guaranteed. The approval+idempotency-ledger
   mechanism *guarantees* no duplicate from a retried confirmation after a failure.
@@ -90,6 +90,21 @@
 - **Single process, single SQLite file.** No concurrent-write handling beyond
   SQLAlchemy's defaults -- fine for a CLI demo, not a concurrency-tested production
   design.
+
+## On the brief's "do not hardcode example conversations" rule
+
+A few `eval/cases.py` utterances are close in style to the brief's own illustrative
+examples (e.g. T01's "schedule a meeting... draft a follow-up... remind me" and
+T04's preference wording) -- this is intentional, not an oversight: the brief's own
+"Example test coverage" section explicitly lists these themes (multi-action
+requests, conflicting preferences, etc.) as what to cover, and no code anywhere in
+this repo special-cases any specific input string to produce a canned response --
+every case is processed by the same general-purpose `Orchestrator` with no string
+matching on the request text (verifiable by reading `app/agent/orchestrator.py`
+end to end). For the live demo and technical review, different names/phrasing are
+used from what's in `eval/cases.py` specifically to make that generalization
+obvious rather than merely assert it (see `docs/SUBMISSION_CHECKLIST.md`'s demo
+script).
 
 ## Explicitly out of scope (per the brief)
 

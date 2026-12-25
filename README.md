@@ -21,6 +21,17 @@ for AI-assisted development notes.
 - A CLI (`app/cli.py`) and an optional Streamlit browser GUI (`app/gui.py`) --
   both call the exact same orchestrator, so there is only one copy of the real logic
 
+## Known prerequisites
+
+- Python 3.10+ (built/tested on 3.13 via an Anaconda install). No Node.js/npm is
+  needed anywhere -- `app/gui.py` is plain Streamlit, not a React app.
+- A free Google Gemini API key (https://aistudio.google.com/apikey). The free tier
+  has a **20 requests/day** cap on `gemini-3.5-flash` -- see `docs/LIMITATIONS.md`
+  if you hit it; `gemini-3.5-flash-lite` has a separate pool and can be set via
+  `GEMINI_MODEL` as a faster (less reliable) fallback.
+- No database server, Docker, or other local services to install -- state is a
+  single SQLite file created by the seed script.
+
 ## Setup
 
 1. Python 3.10+ with the packages in `requirements.txt`:
