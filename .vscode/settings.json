@@ -1,0 +1,4 @@
+{
+  "python.defaultInterpreterPath": "D:\\university\\Python\\python.exe",
+  "python.analysis.extraPaths": ["D:\\university\\Python\\Lib\\site-packages"]
+}

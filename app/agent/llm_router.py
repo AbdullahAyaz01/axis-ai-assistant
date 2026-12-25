@@ -1,0 +1,160 @@
+"""Approach A (production path): Gemini native function-calling.
+
+Stateless wrapper around one generate_content call so the orchestrator's
+ReAct-style loop can call it repeatedly. The public interface (call_llm ->
+LLMResult) is provider-agnostic by design -- orchestrator.py and
+research/experiment.py depend only on this shape, not on Gemini specifics,
+so swapping providers again later only touches this file.
+
+Message format accepted (generic, matches app.agent.orchestrator):
+    {"role": "system", "content": str}
+    {"role": "user", "content": str}
+    {"role": "assistant", "content": str|None, "tool_calls": [{"id","name"... via function.name/arguments}]}
+    {"role": "tool", "tool_call_id": str, "name": str, "content": json str}
+"""
+from __future__ import annotations
+
+import json
+import time
+from dataclasses import dataclass
+
+from app import config
+
+_client = None
+
+
+def _get_client():
+    global _client
+    if _client is None:
+        from google import genai
+
+        _client = genai.Client(api_key=config.GEMINI_API_KEY)
+    return _client
+
+
+@dataclass
+class LLMResult:
+    content: str | None
+    tool_calls: list[dict]  # [{"id", "name", "arguments": dict}]
+    prompt_tokens: int
+    completion_tokens: int
+    latency_ms: float
+
+
+def _schema_to_gemini(schema):
+    """Recursively uppercases JSON-Schema 'type' values for Gemini's Schema format."""
+    if not isinstance(schema, dict):
+        return schema
+    out = {}
+    for k, v in schema.items():
+        if k == "type" and isinstance(v, str):
+            out[k] = v.upper()
+        elif k == "properties" and isinstance(v, dict):
+            out[k] = {pk: _schema_to_gemini(pv) for pk, pv in v.items()}
+        elif k == "items":
+            out[k] = _schema_to_gemini(v)
+        else:
+            out[k] = v
+    return out
+
+
+def _tools_to_gemini(tools: list[dict]):
+    from google.genai import types
+
+    decls = []
+    for t in tools:
+        fn = t["function"]
+        decls.append(
+            types.FunctionDeclaration(
+                name=fn["name"],
+                description=fn.get("description", ""),
+                parameters=_schema_to_gemini(fn["parameters"]),
+            )
+        )
+    return types.Tool(function_declarations=decls)
+
+
+def _messages_to_gemini(messages: list[dict]):
+    """Splits out the system prompt and converts the rest into Gemini Content."""
+    from google.genai import types
+
+    system_instruction = None
+    contents = []
+    for m in messages:
+        role = m["role"]
+        if role == "system":
+            system_instruction = m["content"]
+        elif role == "user":
+            contents.append(types.Content(role="user", parts=[types.Part(text=m["content"])]))
+        elif role == "assistant":
+            parts = []
+            if m.get("content"):
+                parts.append(types.Part(text=m["content"]))
+            for tc in m.get("tool_calls") or []:
+                fn = tc["function"]
+                parts.append(
+                    types.Part(
+                        function_call=types.FunctionCall(
+                            name=fn["name"], args=json.loads(fn["arguments"])
+                        )
+                    )
+                )
+            contents.append(types.Content(role="model", parts=parts))
+        elif role == "tool":
+            contents.append(
+                types.Content(
+                    role="user",
+                    parts=[
+                        types.Part(
+                            function_response=types.FunctionResponse(
+                                name=m["name"], response=json.loads(m["content"])
+                            )
+                        )
+                    ],
+                )
+            )
+    return system_instruction, contents
+
+
+def call_llm(messages: list[dict], tools: list[dict]) -> LLMResult:
+    from google.genai import types
+
+    client = _get_client()
+    system_instruction, contents = _messages_to_gemini(messages)
+    gemini_tool = _tools_to_gemini(tools)
+
+    start = time.perf_counter()
+    resp = client.models.generate_content(
+        model=config.GEMINI_MODEL,
+        contents=contents,
+        config=types.GenerateContentConfig(
+            system_instruction=system_instruction,
+            tools=[gemini_tool],
+        ),
+    )
+    latency_ms = (time.perf_counter() - start) * 1000
+
+    content_text = None
+    tool_calls = []
+    candidate = resp.candidates[0] if resp.candidates else None
+    if candidate and candidate.content and candidate.content.parts:
+        for i, part in enumerate(candidate.content.parts):
+            if getattr(part, "function_call", None):
+                tool_calls.append(
+                    {
+                        "id": f"call_{i}",
+                        "name": part.function_call.name,
+                        "arguments": dict(part.function_call.args or {}),
+                    }
+                )
+            elif getattr(part, "text", None):
+                content_text = (content_text or "") + part.text
+
+    usage = resp.usage_metadata
+    return LLMResult(
+        content=content_text,
+        tool_calls=tool_calls,
+        prompt_tokens=usage.prompt_token_count if usage else 0,
+        completion_tokens=usage.candidates_token_count if usage else 0,
+        latency_ms=latency_ms,
+    )

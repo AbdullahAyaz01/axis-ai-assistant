@@ -42,13 +42,23 @@ def _hashing_embedding(text: str) -> list[float]:
     return vec.tolist()
 
 
-def embed_text(text: str) -> list[float]:
-    if config.has_openai_key():
-        from openai import OpenAI
+_gemini_client = None
 
-        client = OpenAI(api_key=config.OPENAI_API_KEY)
-        resp = client.embeddings.create(model=config.OPENAI_EMBEDDING_MODEL, input=text)
-        return resp.data[0].embedding
+
+def _get_gemini_client():
+    global _gemini_client
+    if _gemini_client is None:
+        from google import genai
+
+        _gemini_client = genai.Client(api_key=config.GEMINI_API_KEY)
+    return _gemini_client
+
+
+def embed_text(text: str) -> list[float]:
+    if config.has_gemini_key():
+        client = _get_gemini_client()
+        resp = client.models.embed_content(model=config.GEMINI_EMBEDDING_MODEL, contents=text)
+        return list(resp.embeddings[0].values)
     return _hashing_embedding(text)
 
 
