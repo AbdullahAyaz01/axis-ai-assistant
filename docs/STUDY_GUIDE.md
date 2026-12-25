@@ -54,6 +54,10 @@ Read in this exact order. Don't jump around — each step builds on the last one
 10. **`app/agent/memory.py`** — The "remember your preferences" feature. Very short.
 11. **`app/cli.py`** — The chat window itself. Read this last — by now you'll
     recognize every function it calls.
+12. **`app/gui.py`** (optional, 2 minutes) — A browser version of the same chat
+    window, built with Streamlit. It calls the exact same `handle_turn()` function
+    as `app/cli.py` — no new logic, just different display code. Run it with
+    `streamlit run app/gui.py`.
 
 Skip for now (only read if you have extra time): `app/agent/rule_router.py`,
 `app/agent/metrics.py`, `app/timeutil.py`, `eval/`, `research/`, `scripts/seed.py`.
@@ -81,6 +85,7 @@ Use these as your "elevator pitch" if asked "what does this file do?"
 | `app/agent/vision.py` | "Sends a business card photo straight to Gemini and asks for the contact info back as JSON." |
 | `app/agent/memory.py` | "Saves/reads user preferences, like 'don't book my meetings before 11am', in the database." |
 | `app/cli.py` | "The chat window you type into. Logs you in, then loops: read a line, call the orchestrator, print the answer." |
+| `app/gui.py` | "Same chat window, but in your browser (Streamlit) instead of the terminal — calls the exact same orchestrator function." |
 
 ---
 

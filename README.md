@@ -1,8 +1,9 @@
 # Personal Assistant -- AI Engineering Assessment
 
 A conversational personal assistant (contacts, meetings, reminders, memory, knowledge
-retrieval) built for the Axis Cyber Technologies AI Engineering assessment. CLI-first,
-backed by SQLite, Google Gemini for reasoning/vision/embeddings.
+retrieval) built for the Axis Cyber Technologies AI Engineering assessment. CLI-first
+(with an optional browser GUI), backed by SQLite, Google Gemini for
+reasoning/vision/embeddings.
 
 **Preparing to explain this live? Read `docs/STUDY_GUIDE.md` first** -- it's written
 in plain language and tells you exactly which file to read in which order, plus how
@@ -17,7 +18,8 @@ for AI-assisted development notes.
 - Python 3.13 (this project was built/run against an Anaconda install)
 - SQLite + SQLAlchemy (persistent state; file at `data/app.db`)
 - Google Gemini API (`google-genai` SDK) -- chat/tool-calling, vision, embeddings
-- Plain CLI as the interface (`app/cli.py`)
+- A CLI (`app/cli.py`) and an optional Streamlit browser GUI (`app/gui.py`) --
+  both call the exact same orchestrator, so there is only one copy of the real logic
 
 ## Setup
 
@@ -51,6 +53,18 @@ Slash commands inside the CLI:
   `fixtures/business_card.png`), then describe what to do with it in your next message
   (e.g. "Save this contact, draft a follow-up, and remind me next week.").
 - `/whoami`, `/reset-session`, `/quit`.
+
+### GUI (optional)
+
+```
+streamlit run app/gui.py
+```
+
+Opens a chat window in your browser (`http://localhost:8501`). The sidebar lets you
+switch between `token_a`/`token_b`, arm a simulated failure, upload a business card
+image, and reset the conversation -- the same things the CLI's slash commands do.
+It calls the exact same `handle_turn()` function as the CLI; there is no separate
+copy of the logic, just a different front door.
 
 ## Tests, experiment, evaluation
 
