@@ -6,6 +6,7 @@
 flowchart TD
     subgraph Client["Interface (untrusted boundary)"]
         CLI[CLI: app/cli.py]
+        GUI["GUI: app/gui.py\n(Streamlit, same Orchestrator)"]
     end
 
     subgraph Auth["Auth boundary"]
@@ -14,7 +15,7 @@ flowchart TD
 
     subgraph Orchestrator["app/agent/orchestrator.py (Orchestrator class)"]
         SYS["Build system prompt:\nreference_now, active Preferences,\ncurrent PendingAction"]
-        LOOP["ReAct tool loop\n(max 6 iterations)"]
+        LOOP["ReAct tool loop\n(max 10 iterations)"]
         GATE["Approval gate\n(PendingAction + ToolCallLog\nidempotency ledger)"]
     end
 
@@ -44,6 +45,7 @@ flowchart TD
     end
 
     CLI -->|token| TOK --> SYS --> LOOP
+    GUI -->|username/password -> token| TOK
     LOOP <--> GEMINI
     LOOP --> GATE --> Tools
     Tools --> Data
@@ -98,6 +100,19 @@ flowchart TD
    `search_policies` only ever queries chunks owned by the authenticated user, so
    `private_user_b.txt` is structurally unreachable from a `user_a` session (not just
    prompted-away).
+
+6. **Reliability layer (`app/agent/llm_router.py`)** -- every Gemini call (chat,
+   streaming chat, and the vision call in `app/agent/vision.py`) goes through the
+   same retry-with-backoff wrapper, which turns the three ways a call can go wrong
+   into distinct, human-readable exceptions instead of a raw traceback:
+   `QuotaExceededError` (daily/per-minute limit -- not retried, since waiting
+   longer in-process won't help), `LLMTimeoutError` (Gemini itself is too slow),
+   and `NetworkError` (the machine can't reach Gemini at all -- DNS/connection
+   failure -- retried briefly first, since that often self-heals). The GUI's
+   `handle_turn_stream` additionally yields human-readable `StatusUpdate` text
+   before each tool dispatch (e.g. "Looking up Ahmed Khan…") so the user sees
+   live progress during the multi-step tool-calling phase, not just the final
+   reply.
 
 ## Data model
 

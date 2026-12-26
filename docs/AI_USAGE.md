@@ -84,6 +84,28 @@ assumption.
    specifically to check it: the database afterward showed exactly one `Meeting`
    row, correctly updated.
 
+9. **A silent extraction failure, found by reproducing the user's exact report, not
+   by guessing at the cause.** The user reported that uploading a NEW business
+   card (Sara Noor) right after a conversation about an unrelated contact (Ahmed
+   Khan) made the assistant ask about Ahmed Khan's email again instead of acting
+   on the new card. Rather than patching the prompt and hoping, the exact
+   conversation history was reconstructed in a throwaway DB and replayed against
+   the real `extract_business_card` function -- which immediately raised a raw,
+   un-retried `google.genai.errors.ServerError: 503 UNAVAILABLE`. Root cause: this
+   function (written earlier in the project) called Gemini's vision endpoint
+   directly instead of through the shared `_generate_with_retry` wrapper every
+   other Gemini call in the app uses, so a transient 503 silently aborted
+   extraction, no "extracted fields" note was ever saved, and the user's typed
+   text was still sent to the model with zero mention of any image -- so it
+   reasonably fell back to the only contact actually in its context. Fixed by
+   routing vision extraction through the same retry wrapper, and by having the
+   GUI withhold the typed message from the model entirely (saving it, not
+   discarding it) if extraction still fails after retries, instead of silently
+   sending a now-contextless message. Verified by re-running the exact
+   reconstructed scenario end-to-end: it now correctly extracts, saves, and
+   drafts a follow-up for Sara Noor (`tool_calls == ['search_or_create_contact',
+   'draft_email']`), with no mention of Ahmed Khan.
+
 ## Tools used
 
 - Claude Code (agentic coding assistant) for the full implementation, test writing,
