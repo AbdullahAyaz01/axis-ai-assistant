@@ -159,9 +159,9 @@ Two of the five failures (T10, T15) were then traced to miscalibrated *test-harn
 checks, not product bugs, and corrected post-hoc using only direct database/text
 inspection of the already-completed run (zero additional chat-API calls) -- see the
 `evidence_or_notes` column in `eval/evaluation_results.csv` for the exact reasoning
-on every corrected or confirmed row. **Verified final result: 18/20 pass.**
+on every corrected or confirmed row. **Verified final result: 17/20 pass.**
 
-The two confirmed-genuine failures:
+The three confirmed-genuine failures:
 
 - **T03** (context across corrections): asked to move a meeting to "Tuesday," the
   model landed on Sunday, April 21 instead of Tuesday, April 23 -- a real date-

@@ -73,7 +73,7 @@ assumption.
    Both were confirmed via direct, zero-API-cost database/text inspection of the
    already-completed run, fixed in `eval/cases.py`, and documented in
    `eval/evaluation_results.csv`'s `evidence_or_notes` column rather than silently
-   edited -- final verified result: 18/20.
+   edited -- final verified result: 17/20 (3 genuine failures remained: T03, T08, T14).
 8. **A genuine product bug, found the same way, got a real fix -- then re-verified,
    not assumed fixed.** The same root-causing process on case T08 found an actual
    duplicate-meeting bug: the model omitted `meeting_id` when re-approving a changed

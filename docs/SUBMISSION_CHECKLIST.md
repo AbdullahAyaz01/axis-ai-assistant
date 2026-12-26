@@ -29,8 +29,8 @@
 - [x] Identify completed / partial / unimplemented features -- done in `README.md`'s
       feature table and `docs/LIMITATIONS.md`; all 8 features are implemented (6
       core + both advanced), with caveats documented per-feature in
-      `docs/LIMITATIONS.md` and the real 18/20 pass rate (2 confirmed genuine
-      failures, not hidden) in `eval/evaluation_results.csv`.
+      `docs/LIMITATIONS.md` and the real 17/20 pass rate (3 confirmed genuine
+      failures -- T03, T08, T14 -- not hidden) in `eval/evaluation_results.csv`.
 - [ ] Share the repository and demo link with the hiring contact -- add them as a
       collaborator (see the first item above) and send them the repo URL plus the
       demo video link once uploaded.
