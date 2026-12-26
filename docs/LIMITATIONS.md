@@ -46,6 +46,163 @@
 
 ## Fixed and re-verified during this session
 
+- **GUI reply now streams live instead of popping in after the entire wait.** The
+  actual latency bottleneck turned out to be Gemini's own per-call response time
+  (observed ~10-20s/call), not the SQLite layer -- app data (contacts, meetings,
+  RAG embeddings) was already as fast as it can be, and policy-chunk embeddings
+  were already computed once at ingest time, never recomputed per search (see
+  `app/agent/rag.py`). Caching the database couldn't have addressed this. Added
+  `llm_router.call_llm_stream()` (a generator twin of `call_llm()`, used only by
+  the GUI's live chat turn via `Orchestrator.handle_turn_stream()`) so the
+  model's final text reply renders word-by-word as Gemini produces it, matching
+  Claude/ChatGPT's UX -- verified live: streamed chunks joined together exactly
+  match the final saved reply. Total wall-clock time is unchanged (this is a
+  perceived-responsiveness fix, not a real speedup); `app/cli.py` and the
+  eval/research scripts still use the original, unchanged `call_llm`/
+  `handle_turn` -- streaming only matters where a human is watching the reply
+  arrive in real time.
+  **Known trade-off (mitigated twice):** nothing streams during the tool-calling
+  steps that happen BEFORE a turn's final reply (a function call isn't
+  user-facing text), so a multi-action request still spends several seconds with
+  no real content yet. First caught live when the bubble sat completely blank
+  with zero feedback during that window (`st.write_stream` only shows anything
+  once chunks arrive) -- fixed with a manually-driven `st.empty()` placeholder in
+  `app/gui.py`'s `_run_turn_streaming` showing a generic "Thinking…" cue. Then
+  improved further: `handle_turn_stream` now also yields a `StatusUpdate` (a
+  small dataclass, distinguishable from real text chunks by type) right before
+  each tool dispatch, carrying a short human-readable description from
+  `_describe_tool_call` (e.g. "Looking up Ahmed Khan…", "Checking your
+  calendar…") -- the same "Searching..."-style live progress Claude/ChatGPT show
+  during tool use, instead of a static "Thinking..." the whole time. Purely
+  cosmetic (verified live: exactly one status update is emitted per tool call,
+  matching `metrics.tool_calls`) -- it never affects dispatch order or behavior,
+  only what's displayed while waiting.
+  **Known residual risk (shared with the pre-existing non-streaming path, not new
+  here):** a transient Gemini 503 ("high demand") is retried with backoff
+  (verified live -- hit one during development and confirmed the retry recovers),
+  matching `_generate_with_retry`'s existing behavior; if all retries are
+  exhausted, the raw `ServerError` is still re-raised uncaught, same as
+  `call_llm()` already does today -- neither path wraps that specific exhausted-
+  retry case into a clean, GUI-catchable exception type. Not fixed here since it
+  equally pre-exists in the already-shipped non-streaming path; flagged as a
+  follow-up if time allows.
+- **Clicking the chat input's "stop" button left a blank, unexplained assistant
+  bubble.** Streamlit's own stop mechanism interrupts the running script via
+  `StopException` (a `BaseException`, deliberately not catchable by ordinary
+  `except Exception` code) at the next rendering call -- which, combined with
+  `get_session()` rolling back the whole in-progress transaction on any
+  exception, meant stopping mid-generation silently erased the user's own
+  message too, with zero visible indication anything had even happened. Fixed
+  in `app/gui.py`'s `_run_turn_streaming`: explicitly catches `StopException`
+  (importing it defensively -- Streamlit's internal path, not a guaranteed
+  public API -- so a future version that moves it just reverts to the old
+  behavior instead of crashing), shows "⏹ Stopped." plus whatever partial reply
+  had streamed in so far as the last thing rendered before the exception
+  unwinds, re-saves both the user's message and that partial reply in a fresh
+  transaction, and always re-raises afterward so the stop button still
+  actually halts execution (never swallowed).
+- **A dropped internet connection mid-request crashed the GUI with a raw
+  traceback instead of a clean error.** Observed live: losing wifi/DNS while
+  a reply was generating surfaced an unhandled `httpx2.ConnectError:
+  [Errno 11001] getaddrinfo failed` directly in the Streamlit page, because
+  neither `_generate_with_retry` nor `call_llm_stream` had ever been built to
+  expect a connection-level failure -- only Gemini's own error *responses*
+  (quota, rate limit, 503) were handled; a failure to reach Gemini's servers
+  at all was a different, unhandled case. `google-genai` depends on `httpx`
+  and optionally falls back to a vendored fork, `httpx2` (confirmed both
+  installed here; `google/genai/errors.py` itself imports `httpx2` as a
+  fallback) -- both expose a shared `RequestError` base class covering the
+  whole family of connection failures (`ConnectError`, `ReadTimeout`,
+  `WriteTimeout`, `PoolTimeout`, ...). Added `llm_router.NetworkError` and a
+  `_network_error_types()` helper (imports `httpx`/`httpx2` defensively,
+  returns whichever `RequestError` base class(es) are actually installed) and
+  wired it into both `_generate_with_retry` and `call_llm_stream`'s worker --
+  a connection failure is now retried with backoff the same as a transient
+  503 (network blips often self-heal), and only converted into a short,
+  human-readable `NetworkError` ("Couldn't reach Gemini's servers -- check
+  your internet connection and try again.") once retries are exhausted.
+  `app/gui.py` and `app/cli.py` both now catch `NetworkError` alongside
+  `QuotaExceededError`/`LLMTimeoutError`, re-saving the user's message the
+  same way the other two failure types already did. Verified by mocking
+  `generate_content`/`generate_content_stream` to raise `httpx.ConnectError`
+  directly (no real network outage needed to reproduce this reliably) and
+  confirming a clean `NetworkError` is raised on both the streaming and
+  non-streaming paths, plus a full `pytest`/`AppTest` re-run (14 passed, no
+  render exception).
+- **A business-card upload that failed extraction silently made the assistant
+  act on the wrong, unrelated prior contact instead.** Observed live: after a
+  prior exchange about contact "Ahmed Khan," uploading a NEW business card
+  (Sara Noor) along with "Save this contact and draft a follow-up" made the
+  assistant ask clarifying questions about Ahmed Khan's email again, as if
+  the image had never been attached. Root cause: `app/agent/vision.py`'s
+  `extract_business_card` called Gemini's vision endpoint directly
+  (`client.models.generate_content`) instead of through the shared
+  `_generate_with_retry` every other Gemini call in this app goes through --
+  so a transient 503 ("high demand", reproduced live while debugging this)
+  propagated as a raw, un-retried exception straight out of extraction.
+  `app/gui.py` caught it as a generic exception and set an error banner, but
+  critically the "system note" containing the extracted fields was never
+  saved to conversation history (the code only adds it on success) -- and
+  the typed text ("Save this contact...") was still sent to the model
+  regardless, now with absolutely no mention of any image anywhere in
+  context, so the model fell back to the only contact actually in front of
+  it: the one from the earlier, unrelated thread. Fixed in two parts: (1)
+  `extract_business_card` now goes through `_generate_with_retry`, so a
+  transient 503/429/network blip during extraction gets the same
+  backoff-retry and clean-exception treatment (`QuotaExceededError` /
+  `NetworkError` / `LLMTimeoutError`) as the text chat path, instead of
+  surfacing raw; (2) `app/gui.py` no longer sends the typed text to the
+  model at all if extraction still fails after retries -- the text is saved
+  (nothing is lost) but withheld from the AI call, since sending it with
+  zero image context risks exactly this wrong-contact confusion; the error
+  banner tells the user to simply re-attach and resend. Verified live: with
+  the fix, re-running the exact failing scenario (crafted DB history mimicking
+  the real conversation + the same business-card image) now correctly
+  extracts Sara Noor, saves her as a contact, and drafts her follow-up email
+  -- `tool_calls == ['search_or_create_contact', 'draft_email']`, no mention
+  of Ahmed Khan.
+- **Cost-estimate pricing table had flash and flash-lite's prices effectively
+  swapped/stale.** `app/agent/metrics.py`'s `PRICING_PER_1M` (used only for the
+  informational `est_cost` figure shown in the GUI/CLI and recorded by eval/research
+  runs -- this assessment runs on the real Gemini *free tier*, so no money actually
+  changes hands) had `gemini-3.5-flash` priced at $0.30/$2.50 per 1M tokens and
+  `gemini-3.5-flash-lite` at $0.10/$0.40. Re-checked live against
+  https://ai.google.dev/gemini-api/docs/pricing on 2026-12-26: the real numbers are
+  the reverse relationship -- `flash` is $0.75/$3.75 (rising to $1.50/$7.50 on
+  2027-01-01), `flash-lite` is $0.30/$2.50. Fixed in `app/agent/metrics.py`. Token
+  *counts* were never wrong (they come straight from Gemini's own `usage_metadata`
+  on every response); only the per-token price constants were stale/swapped, so
+  this only affected the dollar-amount estimate, not call counts or latency.
+  **Not retroactively fixed:** `eval/evaluation_results.csv` and
+  `research/experiment_results.csv` from earlier runs still show `est_cost` computed
+  under the old table (understated for flash, overstated for flash-lite) -- re-run
+  `eval/run_eval.py` / `research/experiment.py` if an up-to-date cost column matters
+  for submission; not done here since it would spend real daily quota purely to
+  refresh a derived display figure, not retest behavior.
+- **Tool-loop iteration cap exhausted before the model's final summary (live, real
+  Gemini call).** A genuine multi-action request ("set up a call with Ahmed next
+  Thursday... draft a follow-up... remind me 20 minutes before") needed 6 tool-call
+  round-trips on its own (two contact lookups, `check_availability`,
+  `propose_meeting`, `draft_email`, `create_reminder`) -- with the old
+  `MAX_TOOL_LOOP_ITERATIONS = 6` cap, that left no iteration free for the model's
+  final plain-text confirmation, so the loop's safety-net fallback fired
+  ("I wasn't able to finish..."). Confirmed via direct DB inspection that every
+  staged side effect (the `PendingAction`, the `Draft`, the `Reminder`) had actually
+  completed correctly -- only the wrap-up sentence was lost. Fixed two ways in
+  `app/agent/orchestrator.py`: raised the cap to 10 for headroom, and the
+  cap-exhausted fallback now checks for an awaiting-approval `PendingAction` and
+  shows the user exactly what's staged and ready to confirm, instead of a generic
+  dead-end message, in case a sufficiently complex request still exhausts it.
+- **Typo'd name silently created a duplicate contact.** In the same live run, the
+  user typed "Ahmad Khan" (a one-letter typo) for the existing contact "Ahmed Khan";
+  `search_or_create_contact`'s exact/substring matching found no match for either
+  string in the other and silently created a second, separate `Contact` row instead
+  of recognizing the same person -- confirmed by querying the `Contact` table
+  directly after the run. Fixed in `app/tools/contacts.py` with a `difflib`-based
+  fuzzy-match fallback (similarity >= 0.82) tried before giving up and creating a
+  new contact; still returns `ambiguous` rather than guessing if more than one
+  existing contact is a close match. Re-verified live: searching "Ahmad Khan" now
+  resolves directly to the existing "Ahmed Khan" contact.
 - **Duplicate meeting on re-approval (found in eval case T08).** When asked to
   change an already-booked meeting's time, `gemini-3.5-flash-lite` omitted the
   existing `meeting_id` on its second `propose_meeting` call, creating a second,

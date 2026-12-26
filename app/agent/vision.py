@@ -9,7 +9,7 @@ import json
 from pathlib import Path
 
 from app import config
-from app.agent.llm_router import run_with_timeout
+from app.agent.llm_router import _generate_with_retry
 
 _client = None
 
@@ -44,6 +44,18 @@ def extract_business_card(image_path: Path) -> dict:
     `response_mime_type="application/json"` tells Gemini to guarantee its
     reply IS valid JSON (not markdown, not extra chat text around it), so we
     can safely json.loads() it below.
+
+    Goes through the same `_generate_with_retry` the text chat path uses
+    (app/agent/llm_router.py), rather than calling Gemini directly, so a
+    transient 503 ("high demand"), a quota/rate-limit 429, or a dropped
+    network connection get the same backoff-retry and clean-exception
+    treatment here as everywhere else, instead of a raw exception. Observed
+    live: a raw `ServerError: 503 UNAVAILABLE` from an un-retried direct call
+    here silently aborted extraction mid-upload -- the GUI caught it as a
+    generic exception and never saved the extracted-fields note, so the
+    user's very next message (meant to act on the card) had zero context
+    about it and the model fell back to whatever contact was already under
+    discussion instead.
     """
     from google.genai import types
 
@@ -51,17 +63,13 @@ def extract_business_card(image_path: Path) -> dict:
     image_bytes = image_path.read_bytes()
     mime_type = "image/png" if image_path.suffix.lower() == ".png" else "image/jpeg"
 
-    # run_with_timeout (app/agent/llm_router.py) bounds how long we'll wait
-    # for Gemini -- without it, a slow/overloaded response here would hang
-    # the business-card upload indefinitely with no feedback.
-    resp = run_with_timeout(
-        client.models.generate_content,
-        model=config.GEMINI_MODEL,
+    resp = _generate_with_retry(
+        client,
         contents=[
             types.Part.from_bytes(data=image_bytes, mime_type=mime_type),
             types.Part(text=EXTRACTION_PROMPT),
         ],
-        config=types.GenerateContentConfig(response_mime_type="application/json"),
+        gen_config_kwargs={"response_mime_type": "application/json"},
     )
 
     text = (resp.text or "").strip()

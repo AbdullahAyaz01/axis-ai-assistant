@@ -4,6 +4,8 @@ returning an explicit ambiguous status instead of guessing.
 """
 from __future__ import annotations
 
+import difflib  # standard library: fuzzy string similarity, used below for typo-tolerant name matching
+
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -11,6 +13,13 @@ from app.models import Contact
 from app.tools._failure import ToolFailure, should_fail
 
 TOOL_NAME = "search_or_create_contact"
+
+# How similar a typed name must be to an existing contact's name (0-1 scale,
+# via difflib.SequenceMatcher) to treat it as "probably the same person"
+# rather than silently creating a new contact. High enough to not misfire on
+# genuinely different short names, low enough to catch a one-letter typo
+# like "Ahmad Khan" typed for an existing "Ahmed Khan".
+_FUZZY_MATCH_THRESHOLD = 0.82
 
 
 def _serialize(c: Contact) -> dict:
@@ -57,6 +66,21 @@ def search_or_create_contact(
         return {"status": "ambiguous", "candidates": [_serialize(c) for c in partial]}
     if len(partial) == 1:
         return {"status": "found", "contact": _serialize(partial[0])}
+
+    # Step 2.5: fuzzy match -- catches a typo like "Ahmad Khan" typed for an
+    # existing "Ahmed Khan", which exact/substring matching above would miss
+    # entirely (neither string contains the other), silently creating an
+    # unwanted duplicate contact instead of finding the real person. Still
+    # surfaces multiple close matches as ambiguous rather than guessing.
+    fuzzy = [
+        c
+        for c in rows
+        if difflib.SequenceMatcher(None, name_norm, c.name.lower()).ratio() >= _FUZZY_MATCH_THRESHOLD
+    ]
+    if len(fuzzy) > 1:
+        return {"status": "ambiguous", "candidates": [_serialize(c) for c in fuzzy]}
+    if len(fuzzy) == 1:
+        return {"status": "found", "contact": _serialize(fuzzy[0])}
 
     # Step 3: no match at all by name. Before creating a brand new contact,
     # check if this email already belongs to someone else (duplicate

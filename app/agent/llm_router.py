@@ -25,6 +25,8 @@ from __future__ import annotations
 
 import concurrent.futures  # standard library: runs the (blocking) Gemini call on a worker thread so we can enforce a hard time limit on it
 import json
+import queue  # standard library: thread-safe hand-off of streamed text chunks, used by call_llm_stream below
+import threading  # standard library: runs the streaming Gemini call on a background thread (see call_llm_stream)
 import time
 from dataclasses import dataclass
 
@@ -52,6 +54,47 @@ class LLMTimeoutError(RuntimeError):
     clear message instead, so the user always gets a timely answer one way
     or the other.
     """
+
+
+class NetworkError(RuntimeError):
+    """The local machine couldn't reach Gemini's servers at all -- no wifi,
+    DNS failure, VPN drop, etc. -- as opposed to QuotaExceededError (Google
+    answered: quota's gone) or LLMTimeoutError (Google answered: too slow).
+    Observed live: a `getaddrinfo failed` DNS resolution error propagated as
+    a raw, unhandled httpx2.ConnectError straight into the Streamlit page as
+    an ugly traceback, because nothing in this file or the GUI was looking
+    for a plain network failure, only Gemini's own error responses. This
+    exists so that failure mode gets the same short, human-readable message
+    and the same message-preservation handling as the other two.
+    """
+
+
+def _network_error_types() -> tuple[type[BaseException], ...]:
+    """The exception base class(es) that mean "couldn't reach the server at
+    all" (DNS failure, connection refused, read/write/pool timeout, no
+    route, etc.) as opposed to an error response Gemini's own servers sent
+    back (that's errors.ClientError / errors.ServerError, handled
+    separately). google-genai depends on httpx, but -- per its own
+    errors.py -- falls back to a vendored fork named httpx2 in some
+    environments; importing both (each optional, since only one may be
+    installed) and checking against their shared RequestError base class
+    catches the whole family (ConnectError, ReadTimeout, PoolTimeout, ...)
+    correctly via inheritance, rather than hand-listing specific subclasses.
+    """
+    types_: list[type[BaseException]] = []
+    try:
+        import httpx
+
+        types_.append(httpx.RequestError)
+    except ImportError:
+        pass
+    try:
+        import httpx2
+
+        types_.append(httpx2.RequestError)
+    except ImportError:
+        pass
+    return tuple(types_)
 
 
 # A small thread pool just for running the blocking Gemini SDK call so
@@ -229,9 +272,16 @@ def _generate_with_retry(client, contents, gen_config_kwargs, max_attempts: int 
     exceeds GEMINI_CALL_TIMEOUT_SECONDS raises LLMTimeoutError immediately
     (no retry -- if it's this slow, retrying just means waiting twice as
     long for the same uncertain outcome; better to let the caller decide).
+    A connection-level failure (no internet, DNS down, VPN drop -- observed
+    live as a raw, unhandled httpx2.ConnectError reaching the GUI as an ugly
+    traceback) is retried the same as a 503, since a brief network blip
+    often self-heals within a few seconds; if it's still down after all
+    attempts, it's converted to a clean NetworkError instead of leaking a
+    raw transport exception to the caller.
     """
     from google.genai import errors, types
 
+    network_error_types = _network_error_types()
     delay = 2.0
     last_error = None
     for attempt in range(max_attempts):
@@ -272,6 +322,14 @@ def _generate_with_retry(client, contents, gen_config_kwargs, max_attempts: int 
             last_error = e
             if attempt == max_attempts - 1:
                 raise
+            time.sleep(delay)
+            delay *= 2
+        except network_error_types as e:
+            if attempt == max_attempts - 1:
+                raise NetworkError(
+                    "Couldn't reach Gemini's servers -- check your internet connection "
+                    "and try again."
+                ) from e
             time.sleep(delay)
             delay *= 2
     raise last_error  # pragma: no cover -- unreachable, loop always returns or raises
@@ -340,3 +398,192 @@ def call_llm(messages: list[dict], tools: list[dict]) -> LLMResult:
         completion_tokens=completion_tokens,
         latency_ms=latency_ms,
     )
+
+
+_STREAM_DONE = object()  # sentinel: "the background worker thread is finished" (success or error)
+
+
+def call_llm_stream(messages: list[dict], tools: list[dict]):
+    """Generator twin of call_llm(), used only by the GUI's live chat turn
+    (app/agent/orchestrator.py's handle_turn_stream) so the model's reply can
+    render word-by-word as it's generated, like Claude/ChatGPT, instead of
+    popping onto the screen all at once after the entire multi-second wait.
+
+    Mirrors run_with_timeout's "blocking call on a worker thread, bounded
+    wait on the main thread" shape, generalized from a single Future (one
+    value, one deadline) to a Queue (many values, a deadline that resets on
+    every new chunk -- the right shape for a stream: as long as Gemini keeps
+    sending *something*, we keep waiting; we only give up if it goes
+    completely silent for GEMINI_CALL_TIMEOUT_SECONDS).
+
+    If the model's response is a TOOL CALL rather than plain text, there is
+    nothing to stream -- a function call isn't user-facing text -- so
+    nothing is yielded in that case, and the full tool-call result is simply
+    available once the (brief) stream ends, exactly like call_llm().
+
+    USAGE: because a Python generator can't both `yield` values along the
+    way AND hand back a separate rich return value through a plain `for`
+    loop, callers that need the final LLMResult (not just the streamed
+    text) consume this with a manual `next()` loop and catch
+    StopIteration -- its `.value` is the same LLMResult shape call_llm()
+    returns. See handle_turn_stream for exactly that pattern.
+    """
+    from google.genai import errors, types
+
+    client = _get_client()
+    system_instruction, contents = _messages_to_gemini(messages)
+    gemini_tool = _tools_to_gemini(tools)
+
+    gen_config_kwargs: dict = {
+        "system_instruction": system_instruction,
+        "tools": [gemini_tool],
+    }
+    if config.GEMINI_THINKING_BUDGET is not None:
+        gen_config_kwargs["thinking_config"] = types.ThinkingConfig(
+            thinking_budget=config.GEMINI_THINKING_BUDGET
+        )
+
+    chunk_queue: queue.Queue = queue.Queue()
+    outcome: dict = {}  # filled in by the worker thread: "result" or "error"
+    network_error_types = _network_error_types()
+
+    def _worker() -> None:
+        try:
+            start = time.perf_counter()
+            # Same transient-503 "model is experiencing high demand" retry as
+            # _generate_with_retry above (max_attempts/backoff match it
+            # exactly) -- confirmed live during development that Gemini's
+            # free tier does return this mid-development, same as it does for
+            # the non-streaming path. The retry is only safe to do BEFORE any
+            # chunk has reached the caller (tracked via `any_streamed`
+            # below): once text has actually been shown to the user, starting
+            # a fresh attempt from scratch would duplicate/corrupt what's
+            # already on screen, so a failure past that point is raised
+            # as-is instead of retried.
+            any_streamed = False
+            content_text = None
+            tool_calls = []
+            streaming_as_text = None
+            last_usage = None
+            max_attempts = 4
+            delay = 2.0
+            for attempt in range(max_attempts):
+                try:
+                    stream = client.models.generate_content_stream(
+                        model=config.GEMINI_MODEL,
+                        contents=contents,
+                        config=types.GenerateContentConfig(**gen_config_kwargs),
+                    )
+                    # None = not yet seen any part; True/False once the first
+                    # text or function-call part arrives. Only a text-first
+                    # response streams live -- see the docstring above for
+                    # why a tool call never does.
+                    for resp_chunk in stream:
+                        candidate = resp_chunk.candidates[0] if resp_chunk.candidates else None
+                        if candidate and candidate.content and candidate.content.parts:
+                            for i, part in enumerate(candidate.content.parts):
+                                if getattr(part, "function_call", None):
+                                    streaming_as_text = False
+                                    tool_calls.append(
+                                        {
+                                            "id": f"call_{i}",
+                                            "name": part.function_call.name,
+                                            "arguments": dict(part.function_call.args or {}),
+                                            "_thought_signature": getattr(
+                                                part, "thought_signature", None
+                                            ),
+                                        }
+                                    )
+                                elif getattr(part, "text", None):
+                                    if streaming_as_text is None:
+                                        streaming_as_text = True
+                                    content_text = (content_text or "") + part.text
+                                    if streaming_as_text:
+                                        chunk_queue.put(part.text)
+                                        any_streamed = True
+                        if getattr(resp_chunk, "usage_metadata", None):
+                            last_usage = resp_chunk.usage_metadata
+                    break  # finished this attempt successfully
+                except errors.ServerError:
+                    if any_streamed or attempt == max_attempts - 1:
+                        raise
+                    time.sleep(delay)
+                    delay *= 2
+                    # Reset per-attempt accumulation before retrying -- none
+                    # of it reached the caller yet (any_streamed is False),
+                    # so starting clean avoids double-counting a part seen in
+                    # the failed attempt.
+                    content_text = None
+                    tool_calls = []
+                    streaming_as_text = None
+                    last_usage = None
+                except network_error_types as e:
+                    # Same "couldn't reach the server at all" case as
+                    # _generate_with_retry handles -- see NetworkError's
+                    # docstring. Only retried/converted while nothing has
+                    # reached the caller yet, same safety gate as above.
+                    if any_streamed:
+                        raise
+                    if attempt == max_attempts - 1:
+                        raise NetworkError(
+                            "Couldn't reach Gemini's servers -- check your internet "
+                            "connection and try again."
+                        ) from e
+                    time.sleep(delay)
+                    delay *= 2
+                    content_text = None
+                    tool_calls = []
+                    streaming_as_text = None
+                    last_usage = None
+            latency_ms = (time.perf_counter() - start) * 1000
+            completion_tokens = 0
+            if last_usage:
+                completion_tokens = (last_usage.candidates_token_count or 0) + (
+                    last_usage.thoughts_token_count or 0
+                )
+            outcome["result"] = LLMResult(
+                content=content_text,
+                tool_calls=tool_calls,
+                prompt_tokens=last_usage.prompt_token_count if last_usage else 0,
+                completion_tokens=completion_tokens,
+                latency_ms=latency_ms,
+            )
+        except Exception as e:  # noqa: BLE001 -- forwarded to the main thread below, never swallowed
+            outcome["error"] = e
+        finally:
+            chunk_queue.put(_STREAM_DONE)
+
+    threading.Thread(target=_worker, daemon=True).start()
+
+    limit = config.GEMINI_CALL_TIMEOUT_SECONDS
+    while True:
+        try:
+            item = chunk_queue.get(timeout=limit)
+        except queue.Empty:
+            raise LLMTimeoutError(
+                f"Gemini did not respond within {limit:.0f} seconds -- its servers may "
+                "be under heavy load right now. Please try again."
+            ) from None
+        if item is _STREAM_DONE:
+            break
+        yield item
+
+    if "error" in outcome:
+        e = outcome["error"]
+        if isinstance(e, errors.ClientError) and getattr(e, "code", None) == 429:
+            is_per_minute, retry_delay_s = _quota_error_info(e)
+            if is_per_minute:
+                message = (
+                    f"Gemini's per-minute rate limit was hit for {config.GEMINI_MODEL}. "
+                    "This resets within a minute -- please try again shortly."
+                )
+            else:
+                hours = retry_delay_s / 3600 if retry_delay_s else None
+                when = f"in about {hours:.1f} hours" if hours else "later today"
+                message = (
+                    f"Daily usage limit reached for {config.GEMINI_MODEL}. "
+                    f"This resets automatically ({when}) -- it is not a bug in the app."
+                )
+            raise QuotaExceededError(message) from e
+        raise e
+    return outcome["result"]

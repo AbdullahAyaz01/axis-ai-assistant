@@ -29,7 +29,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from app.agent.llm_router import LLMTimeoutError, QuotaExceededError
+from app.agent.llm_router import LLMTimeoutError, NetworkError, QuotaExceededError
 from app.agent.orchestrator import Orchestrator
 from app.agent.vision import extract_business_card
 from app.auth import AuthError, SessionContext, resolve_user
@@ -141,12 +141,13 @@ def main() -> None:
         try:
             with get_session() as db:
                 result = Orchestrator(db, ctx, user_name).handle_turn(text)
-        except (QuotaExceededError, LLMTimeoutError) as e:
+        except (QuotaExceededError, LLMTimeoutError, NetworkError) as e:
             # get_session() rolls back its ENTIRE transaction on any
             # exception -- including the user's own message, which
             # Orchestrator.handle_turn saves before it ever calls the AI
             # model. Re-save it here in a fresh transaction so it is never
-            # silently lost, the same fix applied in app/gui.py.
+            # silently lost, the same fix applied in app/gui.py. NetworkError
+            # covers a dropped internet connection mid-request.
             with get_session() as db:
                 db.add(
                     ConversationMessage(

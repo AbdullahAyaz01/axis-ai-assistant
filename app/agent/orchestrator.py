@@ -28,19 +28,25 @@ from sqlalchemy import select  # SQLAlchemy: build a "SELECT ... WHERE ..." data
 from sqlalchemy.orm import Session  # SQLAlchemy: the type of one database connection/transaction
 
 from app.agent import memory
-from app.agent.llm_router import call_llm
+from app.agent.llm_router import call_llm, call_llm_stream
 from app.agent.metrics import estimate_cost_usd
 from app.agent.rag import RetrievedChunk
 from app.agent.tools_base import TOOL_REGISTRY
 from app.auth import SessionContext
 from app.config import APP_TIMEZONE, GEMINI_MODEL, reference_now
-from app.models import ConversationMessage, PendingAction, ToolCallLog
+from app.models import Contact, ConversationMessage, PendingAction, ToolCallLog
 from app.tools._failure import ToolFailure
 from app.tools.calendar import check_availability, create_or_update_meeting, validate_attendee_ids
 
 # Safety cap: stop the loop after this many back-and-forths with the model in
 # a single turn, so a confused model can never loop forever.
-MAX_TOOL_LOOP_ITERATIONS = 6
+# Raised 6 -> 10: a real multi-action request (resolve contact, check
+# availability, propose meeting, draft email, create reminder) can need 5-6
+# tool-call round-trips on its own, PLUS one more at the end for the model's
+# final plain-text summary/confirmation prompt -- 6 left no room for that
+# last step and was observed live cutting off a legitimate request right
+# before its wrap-up reply (see docs/LIMITATIONS.md).
+MAX_TOOL_LOOP_ITERATIONS = 10
 # How many past chat messages (user+assistant only, not tool calls) we send
 # back to the model each turn. Keeps the prompt small and bounded instead of
 # growing forever -- this is the "don't resend the whole history" design.
@@ -154,6 +160,46 @@ class TurnResult:
     metrics: TurnMetrics
 
 
+@dataclass
+class StatusUpdate:
+    """A short, human-readable status line (e.g. "Checking your calendar…"),
+    yielded by handle_turn_stream WHILE a tool is running. This is what lets
+    the GUI show live progress the way Claude/ChatGPT show a "Searching..."
+    style status during a tool-calling step, instead of a static
+    "Thinking..." the whole time a multi-action request is in flight. Purely
+    cosmetic -- it never affects what actually runs, only what's displayed.
+    """
+
+    text: str
+
+
+def _describe_tool_call(name: str, args: dict) -> str:
+    """Turns one tool call into the StatusUpdate text above. A plain,
+    hand-written mapping (not derived from the tool schema) because the
+    schema's field names aren't naturally readable as a sentence -- this is
+    the one place in the app that exists purely for display, with no effect
+    on behavior.
+    """
+    if name == "search_or_create_contact":
+        return f"Looking up {args.get('name', 'that contact')}…"
+    if name == "check_availability":
+        return "Checking your calendar…"
+    if name == "propose_meeting":
+        return "Preparing the meeting proposal…"
+    if name == "confirm_pending_action":
+        return "Booking it…" if args.get("approve") else "Cancelling it…"
+    if name == "create_reminder":
+        return "Setting a reminder…"
+    if name == "draft_email":
+        return "Drafting the email…"
+    if name == "search_knowledge_base":
+        query = args.get("query")
+        return f'Searching the knowledge base for "{query}"…' if query else "Searching the knowledge base…"
+    if name == "set_preference":
+        return "Saving your preference…"
+    return f"Running {name}…"  # fallback for any tool added later without an entry above
+
+
 class Orchestrator:
     """Runs one user's conversation turn from start to finish.
 
@@ -169,6 +215,10 @@ class Orchestrator:
         self.session = session
         self.ctx = ctx
         self.user_name = user_name
+        # Set by handle_turn_stream() once every chunk has been yielded --
+        # see that method's docstring for why a generator needs this instead
+        # of a normal return value. None until a streamed turn completes.
+        self.last_turn_result: TurnResult | None = None
 
     # -------------------------------------------------------------------
     # PENDING ACTIONS -- this is how the "approval gate" works (Feature 6).
@@ -204,6 +254,29 @@ class Orchestrator:
             .where(PendingAction.session_id == self.ctx.session_id)
             .order_by(PendingAction.id.desc())
         ).first()
+
+    def _describe_pending(self, pending: PendingAction) -> str:
+        """Plain-English rendering of a pending action, used when the
+        iteration-cap fallback above needs to show the user what's actually
+        staged (since the model itself ran out of turns before it could say
+        so in its own words)."""
+        payload = json.loads(pending.payload_json)
+        if pending.action_type == "create_meeting":
+            attendee_ids = payload.get("attendee_contact_ids", [])
+            names = []
+            if attendee_ids:
+                contacts = self.session.scalars(
+                    select(Contact).where(
+                        Contact.id.in_(attendee_ids), Contact.user_id == self.ctx.user_id
+                    )
+                ).all()
+                names = [c.name for c in contacts]
+            return (
+                f"Meeting: {payload.get('title')}\n"
+                f"When: {payload.get('start')} to {payload.get('end')}\n"
+                f"Attendees: {', '.join(names) if names else '(none)'}"
+            )
+        return f"{pending.action_type}: {payload}"
 
     def _open_or_update_pending(self, action_type: str, payload: dict) -> PendingAction:
         """Called every time the model proposes a meeting. If there is
@@ -585,10 +658,141 @@ class Orchestrator:
             # We only get here if the "for" loop finished WITHOUT a "break"
             # -- meaning we used up all our iterations and the model still
             # wasn't done. Safety net so a confused model can't loop forever.
-            final_reply = (
-                "I wasn't able to finish this within the allowed number of steps. "
-                "Could you simplify the request or confirm what you'd like me to do next?"
-            )
+            #
+            # Important: the tool calls that DID run before we hit the cap
+            # already committed their side effects (a staged meeting
+            # proposal, a saved draft, a reminder) -- only the model's final
+            # summary sentence was lost. So before falling back to a generic
+            # "try again" message, check whether there's now an
+            # awaiting-approval action and show the user exactly what's
+            # ready, instead of leaving them with no idea what happened.
+            pending = self._get_actionable_pending()
+            if pending and pending.status == "awaiting_approval":
+                final_reply = (
+                    "I ran out of steps before I could sum this up, but here's what's actually "
+                    "ready and waiting on your approval:\n\n"
+                    f"{self._describe_pending(pending)}\n\n"
+                    "Reply \"yes\" to confirm it, or tell me what to change."
+                )
+            else:
+                final_reply = (
+                    "I wasn't able to finish this within the allowed number of steps. "
+                    "Could you simplify the request or confirm what you'd like me to do next?"
+                )
 
         self._save_message("assistant", final_reply)
         return TurnResult(reply=final_reply, metrics=metrics)
+
+    def handle_turn_stream(self, user_text: str):
+        """Streaming twin of handle_turn() -- used only by the GUI
+        (app/gui.py), so the model's reply can render live, word-by-word,
+        like Claude/ChatGPT, instead of a blank "Thinking..." spinner
+        followed by the whole message popping in at once after a
+        multi-second wait. app/cli.py and the eval/research scripts keep
+        using the plain handle_turn() above -- streaming only matters where
+        a human is watching the response arrive in real time.
+
+        Every step here (the approval gate, tool dispatch, the iteration
+        cap, message persistence) is IDENTICAL to handle_turn(); the only
+        difference is that this method calls llm_router.call_llm_stream
+        instead of call_llm, and -- because it's a GENERATOR -- `yield`s
+        text chunks as they arrive instead of returning one finished string.
+
+        USAGE NOTE: a Python generator can `yield` values along the way, but
+        can't ALSO conveniently hand back a separate rich return value to a
+        plain `for` loop over it. So instead of returning a TurnResult like
+        handle_turn() does, this method leaves it on `self.last_turn_result`
+        once every chunk has been yielded -- read it from there (see
+        app/gui.py) after the caller (typically st.write_stream) has fully
+        consumed this generator.
+        """
+        metrics = TurnMetrics()
+        system_prompt = self._build_system_prompt()
+        history = self._load_recent_messages()
+        messages: list[dict] = [{"role": "system", "content": system_prompt}, *history, {
+            "role": "user",
+            "content": user_text,
+        }]
+        self._save_message("user", user_text)
+
+        final_reply = ""
+        for _ in range(MAX_TOOL_LOOP_ITERATIONS):
+            # Step 1 + 2, streamed: a plain-text reply arrives chunk by
+            # chunk (yielded live below); a tool-call reply arrives silently
+            # (nothing to show per-character) and is just collected whole,
+            # same as handle_turn(). Either way, `result` (the final
+            # LLMResult) is only available once the generator is exhausted
+            # -- see call_llm_stream's docstring for why.
+            stream = call_llm_stream(messages, TOOLS)
+            try:
+                while True:
+                    yield next(stream)
+            except StopIteration as stop:
+                result = stop.value
+            metrics.llm_calls += 1
+            metrics.prompt_tokens += result.prompt_tokens
+            metrics.completion_tokens += result.completion_tokens
+            metrics.latency_ms += result.latency_ms
+
+            if not result.tool_calls:
+                final_reply = result.content or ""
+                break
+
+            messages.append(
+                {
+                    "role": "assistant",
+                    "content": result.content,
+                    "tool_calls": [
+                        {
+                            "id": tc["id"],
+                            "type": "function",
+                            "function": {
+                                "name": tc["name"],
+                                "arguments": json.dumps(tc["arguments"]),
+                            },
+                            "_thought_signature": tc.get("_thought_signature"),
+                        }
+                        for tc in result.tool_calls
+                    ],
+                }
+            )
+            for tc in result.tool_calls:
+                metrics.tool_calls.append(tc["name"])
+                # Live progress feedback: a human-readable status line (e.g.
+                # "Checking your calendar…") shown WHILE this tool runs, the
+                # same idea as Claude/ChatGPT's "Searching..." indicators --
+                # see StatusUpdate's docstring. Purely cosmetic: the GUI
+                # distinguishes this from real reply text by its type, and
+                # it has no effect on dispatch below.
+                yield StatusUpdate(_describe_tool_call(tc["name"], tc["arguments"]))
+                tool_result = self._dispatch_tool(tc["name"], tc["arguments"])
+                messages.append(
+                    {
+                        "role": "tool",
+                        "tool_call_id": tc["id"],
+                        "name": tc["name"],
+                        "content": json.dumps(tool_result),
+                    }
+                )
+        else:
+            # Same iteration-cap safety net as handle_turn() -- nothing was
+            # streamed for this synthesized message (it's generated here in
+            # Python, not by Gemini), so it's yielded directly, once, instead
+            # of arriving chunk by chunk.
+            pending = self._get_actionable_pending()
+            if pending and pending.status == "awaiting_approval":
+                final_reply = (
+                    "I ran out of steps before I could sum this up, but here's what's actually "
+                    "ready and waiting on your approval:\n\n"
+                    f"{self._describe_pending(pending)}\n\n"
+                    "Reply \"yes\" to confirm it, or tell me what to change."
+                )
+            else:
+                final_reply = (
+                    "I wasn't able to finish this within the allowed number of steps. "
+                    "Could you simplify the request or confirm what you'd like me to do next?"
+                )
+            yield final_reply
+
+        self._save_message("assistant", final_reply)
+        self.last_turn_result = TurnResult(reply=final_reply, metrics=metrics)
